@@ -140,7 +140,7 @@ function handleRequest(e, params) {
         break;
 
       case "changePassword":
-        responseData = apiChangePassword(params.dni, params.oldPassword, params.newPassword);
+        responseData = apiChangePassword(params.dni, params.oldPassword, params.newPassword, params.token);
         break;
 
       case "getData":
@@ -152,19 +152,19 @@ function handleRequest(e, params) {
         break;
 
       case "adminGetUsers":
-        responseData = apiAdminGetUsers(params.adminDni);
+        responseData = apiAdminGetUsers(params.adminDni, params.token);
         break;
 
       case "adminResetPassword":
-        responseData = apiAdminResetPassword(params.adminDni, params.targetDni, params.newPassword);
+        responseData = apiAdminResetPassword(params.adminDni, params.targetDni, params.newPassword, params.token);
         break;
 
       case "adminGetLogs":
-        responseData = apiAdminGetLogs(params.adminDni);
+        responseData = apiAdminGetLogs(params.adminDni, params.token);
         break;
 
       case "adminExportAll":
-        responseData = apiAdminExportAll(params.adminDni);
+        responseData = apiAdminExportAll(params.adminDni, params.token);
         break;
 
       case "getIpressControl":
@@ -172,11 +172,11 @@ function handleRequest(e, params) {
         break;
 
       case "adminSaveIpressControl":
-        responseData = apiAdminSaveIpressControl(params.adminDni, params.ipressStatus);
+        responseData = apiAdminSaveIpressControl(params.adminDni, params.ipressStatus, params.token);
         break;
 
       case "adminSyncUsers":
-        responseData = apiAdminSyncUsers(params.adminDni, params.users);
+        responseData = apiAdminSyncUsers(params.adminDni, params.users, params.token);
         break;
 
       case "getEnabledYears":
@@ -184,11 +184,19 @@ function handleRequest(e, params) {
         break;
 
       case "adminSaveEnabledYears":
-        responseData = apiAdminSaveEnabledYears(params.adminDni, params.years);
+        responseData = apiAdminSaveEnabledYears(params.adminDni, params.years, params.token);
+        break;
+
+      case "getNotice":
+        responseData = apiGetNotice();
+        break;
+
+      case "adminSaveNotice":
+        responseData = apiAdminSaveNotice(params, params.token);
         break;
 
       case "adminSyncDiario":
-        responseData = apiAdminSyncDiario(params.adminDni, params.rows, params.replaceMonths);
+        responseData = apiAdminSyncDiario(params.adminDni, params.rows, params.replaceMonths, params.appendMode, params.token);
         break;
 
       default:
@@ -246,6 +254,47 @@ function matchesDni(a, b) {
 }
 
 /**
+ * Helpers de Sesión Segura (Tokens en CacheService, TTL 6 horas)
+ */
+function createSessionToken(dni, rol) {
+  const token = Utilities.getUuid() + "-" + Utilities.getUuid();
+  try {
+    CacheService.getScriptCache().put(
+      "sess_" + token,
+      JSON.stringify({ dni: String(dni).trim(), rol: String(rol || "usuario").toLowerCase() }),
+      21600
+    );
+  } catch (e) {}
+  return token;
+}
+
+function verifySession(dni, token, requireAdmin) {
+  if (!token) return false;
+  try {
+    const raw = CacheService.getScriptCache().get("sess_" + String(token).trim());
+    if (!raw) return false;
+    const sess = JSON.parse(raw);
+    if (!sess || !sess.dni) return false;
+    if (dni && !matchesDni(sess.dni, dni)) return false;
+    if (requireAdmin && sess.rol !== "admin") return false;
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function isUsingDefaultPassword(storedHash, rowDni, cleanDni) {
+  if (!storedHash) return true;
+  const defaults = [
+    computeSHA256(rowDni),
+    computeSHA256(cleanDni),
+    computeSHA256(cleanDni.replace(/^0+/, "")),
+    computeSHA256(cleanDni.padStart(8, "0"))
+  ];
+  return defaults.indexOf(storedHash) !== -1;
+}
+
+/**
  * 1. Login de Usuario o Admin
  */
 function apiLogin(dni, password) {
@@ -267,31 +316,42 @@ function apiLogin(dni, password) {
     const rowDni = String(data[i][0]).trim();
     if (matchesDni(rowDni, cleanDni)) {
       const storedHash = String(data[i][2]).trim();
+      const usingDefault = isUsingDefaultPassword(storedHash, rowDni, cleanDni);
+      const isDefaultInput = matchesDni(rawPass, rowDni) || matchesDni(rawPass, cleanDni);
 
-      // Verificar si coincide con el hash guardado, o con la clave por defecto (su DNI con o sin ceros)
-      const isDefaultPass = matchesDni(rawPass, rowDni) || matchesDni(rawPass, cleanDni);
-      const isHashMatch = (storedHash === inputHash) ||
-                          (storedHash === computeSHA256(cleanDni)) ||
-                          (storedHash === computeSHA256(rowDni)) ||
-                          (storedHash === computeSHA256(cleanDni.replace(/^0+/, ""))) ||
-                          (storedHash === computeSHA256(cleanDni.padStart(8, "0")));
+      // Si aún usa la clave inicial, acepta su hash o su DNI; si ya la cambió, SOLO acepta su clave nueva
+      const valid = usingDefault
+        ? (inputHash === storedHash || isDefaultInput)
+        : (inputHash === storedHash);
 
-      if (isHashMatch || isDefaultPass) {
-        // Actualizar último acceso
-        sheet.getRange(i + 1, 9).setValue(new Date().toISOString());
+      if (valid) {
+        const userRol = data[i][3] || "usuario";
+        const token = createSessionToken(rowDni, userRol);
+
+        // Actualizar último acceso con lock breve
+        try {
+          const lock = LockService.getScriptLock();
+          if (lock.tryLock(3000)) {
+            sheet.getRange(i + 1, 9).setValue(new Date().toISOString());
+            lock.releaseLock();
+          }
+        } catch (e) {}
 
         return {
           success: true,
+          token: token,
+          isDefaultPassword: usingDefault,
           user: {
             dni: rowDni,
             nombre: data[i][1],
-            rol: data[i][3] || "usuario",
+            rol: userRol,
             establecimiento: data[i][4] || "",
             microred: data[i][5] || "",
             colegio: data[i][6] || ""
           },
           ipress_control: getIpressControlMap(),
-          anios_habilitados: getEnabledYears()
+          anios_habilitados: getEnabledYears(),
+          comunicado: getNotice()
         };
       } else {
         return { success: false, message: "Contraseña incorrecta" };
@@ -305,37 +365,49 @@ function apiLogin(dni, password) {
 /**
  * 2. Cambiar contraseña
  */
-function apiChangePassword(dni, oldPassword, newPassword) {
+function apiChangePassword(dni, oldPassword, newPassword, token) {
   if (!dni || !oldPassword || !newPassword) {
     return { success: false, message: "Todos los campos son obligatorios" };
+  }
+  if (!verifySession(dni, token, false)) {
+    return { success: false, message: "Sesión expirada o no autorizada. Vuelve a iniciar sesión." };
   }
   if (newPassword.length < 4) {
     return { success: false, message: "La nueva contraseña debe tener al menos 4 caracteres" };
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheetName = getSheetName("hoja_usuarios", DEFAULT_CONFIG.SHEET_USERS);
-  const sheet = ss.getSheetByName(sheetName);
-  const cleanDni = String(dni).trim();
-  const oldHash = computeSHA256(oldPassword);
-  const newHash = computeSHA256(newPassword);
-  const rawOld = String(oldPassword).trim();
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetName = getSheetName("hoja_usuarios", DEFAULT_CONFIG.SHEET_USERS);
+    const sheet = ss.getSheetByName(sheetName);
+    const cleanDni = String(dni).trim();
+    const oldHash = computeSHA256(oldPassword);
+    const newHash = computeSHA256(newPassword);
+    const rawOld = String(oldPassword).trim();
 
-  const data = sheet.getDataRange().getValues();
-  for (let i = 1; i < data.length; i++) {
-    const rowDni = String(data[i][0]).trim();
-    if (matchesDni(rowDni, cleanDni)) {
-      const storedHash = String(data[i][2]).trim();
-      const isDefaultOld = matchesDni(rawOld, rowDni) || matchesDni(rawOld, cleanDni);
-      if (storedHash === oldHash || isDefaultOld) {
-        sheet.getRange(i + 1, 3).setValue(newHash);
-        return { success: true, message: "Contraseña cambiada exitosamente" };
-      } else {
-        return { success: false, message: "La contraseña actual es incorrecta" };
+    const data = sheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      const rowDni = String(data[i][0]).trim();
+      if (matchesDni(rowDni, cleanDni)) {
+        const storedHash = String(data[i][2]).trim();
+        const usingDefault = isUsingDefaultPassword(storedHash, rowDni, cleanDni);
+        const isDefaultOld = matchesDni(rawOld, rowDni) || matchesDni(rawOld, cleanDni);
+        const oldOk = usingDefault ? (oldHash === storedHash || isDefaultOld) : (oldHash === storedHash);
+
+        if (oldOk) {
+          sheet.getRange(i + 1, 3).setValue(newHash);
+          return { success: true, message: "Contraseña cambiada exitosamente" };
+        } else {
+          return { success: false, message: "La contraseña actual es incorrecta" };
+        }
       }
     }
+    return { success: false, message: "Usuario no encontrado" };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
-  return { success: false, message: "Usuario no encontrado" };
 }
 
 /**
@@ -345,7 +417,7 @@ function apiGetData(dni) {
   if (!dni) return { success: false, message: "DNI requerido" };
   const cleanDni = String(dni).trim();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const MESES = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SET", "OCT", "NOV"];
+  const MESES = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SET", "OCT", "NOV", "DIC"];
 
   // Hoja ATD / ATC
   const atdSheetName = getSheetName("hoja_atd_atc", DEFAULT_CONFIG.SHEET_ATD_ATC);
@@ -470,16 +542,24 @@ function apiGetData(dni) {
   }
 
   // 3. Obtener Datos Diarios (si la hoja DATA_DIARIO existe)
+  // Optimización: usar TextFinder sobre la columna B (DNI) para leer solo las 1-12 filas del profesional
   let diarioData = {};
   const diarioSheetName = getSheetName("hoja_diario", DEFAULT_CONFIG.SHEET_DIARIO);
   const diarioSheet = ss.getSheetByName(diarioSheetName);
 
-  if (diarioSheet) {
-    const dRows = diarioSheet.getDataRange().getValues();
-    // dRows: [mes, dni, personal, d01_atc, d01_atd, ..., d31_atc, d31_atd, total_atc, total_atd]
-    for (let i = 1; i < dRows.length; i++) {
-      if (matchesDni(dRows[i][1], cleanDni)) {
-        const r = dRows[i];
+  if (diarioSheet && diarioSheet.getLastRow() > 1) {
+    const strippedDni = cleanDni.replace(/^0+/, "") || cleanDni;
+    const lastCol = Math.min(67, diarioSheet.getLastColumn());
+    const matches = diarioSheet
+      .getRange(2, 2, diarioSheet.getLastRow() - 1, 1)
+      .createTextFinder(strippedDni)
+      .matchEntireCell(false)
+      .findAll();
+
+    for (let k = 0; k < matches.length; k++) {
+      const rowNum = matches[k].getRow();
+      const r = diarioSheet.getRange(rowNum, 1, 1, lastCol).getValues()[0];
+      if (matchesDni(r[1], cleanDni)) {
         const mKey = String(r[0]).trim().toUpperCase();
         const diasObj = {};
         for (let d = 1; d <= 31; d++) {
@@ -507,45 +587,52 @@ function apiGetData(dni) {
     app: appData,
     diario: Object.keys(diarioData).length > 0 ? diarioData : null,
     ipress_control: getIpressControlMap(),
-    anios_habilitados: getEnabledYears()
+    anios_habilitados: getEnabledYears(),
+    comunicado: getNotice()
   };
 }
 
 /**
- * 4. Registrar descarga de PDF
+ * 4. Registrar descarga de PDF (con LockService)
  */
 function apiLogDownload(params) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const logSheetName = getSheetName("hoja_logs", DEFAULT_CONFIG.SHEET_LOGS);
-  let logSheet = ss.getSheetByName(logSheetName);
-  if (!logSheet) {
-    logSheet = ss.insertSheet(logSheetName);
-    logSheet.appendRow(["id", "timestamp", "dni", "personal", "establecimiento", "meses", "tipo_reporte", "ip"]);
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(8000);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const logSheetName = getSheetName("hoja_logs", DEFAULT_CONFIG.SHEET_LOGS);
+    let logSheet = ss.getSheetByName(logSheetName);
+    if (!logSheet) {
+      logSheet = ss.insertSheet(logSheetName);
+      logSheet.appendRow(["id", "timestamp", "dni", "personal", "establecimiento", "meses", "tipo_reporte", "ip"]);
+    }
+
+    const logId = Utilities.getUuid().substring(0, 8);
+    const nowStr = Utilities.formatDate(new Date(), "America/Lima", "yyyy-MM-dd HH:mm:ss");
+
+    logSheet.appendRow([
+      logId,
+      nowStr,
+      params.dni || "",
+      params.personal || "",
+      params.establecimiento || "",
+      params.meses || "",
+      params.tipo || "PDF_REPORTE40",
+      params.ip || ""
+    ]);
+
+    return { success: true, message: "Descarga registrada" };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
-
-  const logId = Utilities.getUuid().substring(0, 8);
-  const nowStr = Utilities.formatDate(new Date(), "America/Lima", "yyyy-MM-dd HH:mm:ss");
-
-  logSheet.appendRow([
-    logId,
-    nowStr,
-    params.dni || "",
-    params.personal || "",
-    params.establecimiento || "",
-    params.meses || "",
-    params.tipo || "PDF_REPORTE40",
-    params.ip || ""
-  ]);
-
-  return { success: true, message: "Descarga registrada" };
 }
 
 /**
  * 5. Admin: Listar usuarios
  */
-function apiAdminGetUsers(adminDni) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso no autorizado para este usuario" };
+function apiAdminGetUsers(adminDni, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Sesión de administrador expirada o no autorizada." };
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -572,39 +659,45 @@ function apiAdminGetUsers(adminDni) {
 /**
  * 6. Admin: Resetear contraseña de un personal
  */
-function apiAdminResetPassword(adminDni, targetDni, newPassword) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso no autorizado" };
+function apiAdminResetPassword(adminDni, targetDni, newPassword, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Sesión de administrador expirada o no autorizada." };
   }
 
-  const cleanTarget = String(targetDni).trim();
-  const cleanPass = newPassword ? String(newPassword).trim() : cleanTarget; // Si no pone clave, se resetea a su DNI
-  const newHash = computeSHA256(cleanPass);
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const cleanTarget = String(targetDni).trim();
+    const cleanPass = newPassword ? String(newPassword).trim() : cleanTarget;
+    const newHash = computeSHA256(cleanPass);
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const sheetName = getSheetName("hoja_usuarios", DEFAULT_CONFIG.SHEET_USERS);
-  const sheet = ss.getSheetByName(sheetName);
-  const rows = sheet.getDataRange().getValues();
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetName = getSheetName("hoja_usuarios", DEFAULT_CONFIG.SHEET_USERS);
+    const sheet = ss.getSheetByName(sheetName);
+    const rows = sheet.getDataRange().getValues();
 
-  for (let i = 1; i < rows.length; i++) {
-    if (String(rows[i][0]).trim() === cleanTarget) {
-      sheet.getRange(i + 1, 3).setValue(newHash);
-      return { 
-        success: true, 
-        message: "Contraseña restablecida exitosamente para el DNI " + cleanTarget + " (Nueva contraseña: " + cleanPass + ")" 
-      };
+    for (let i = 1; i < rows.length; i++) {
+      if (matchesDni(rows[i][0], cleanTarget)) {
+        sheet.getRange(i + 1, 3).setValue(newHash);
+        return {
+          success: true,
+          message: "Contraseña restablecida exitosamente para el DNI " + cleanTarget + " (Nueva contraseña: " + cleanPass + ")"
+        };
+      }
     }
-  }
 
-  return { success: false, message: "Usuario no encontrado" };
+    return { success: false, message: "Usuario no encontrado" };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
 }
 
 /**
  * 7. Admin: Ver logs de descargas
  */
-function apiAdminGetLogs(adminDni) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso denegado" };
+function apiAdminGetLogs(adminDni, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso denegado o sesión expirada." };
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -615,7 +708,6 @@ function apiAdminGetLogs(adminDni) {
   const rows = logSheet.getDataRange().getValues();
   const logs = [];
 
-  // Recorrer del más reciente al más antiguo (máximo 500 registros)
   for (let i = rows.length - 1; i >= 1; i--) {
     logs.push({
       id: rows[i][0],
@@ -635,13 +727,13 @@ function apiAdminGetLogs(adminDni) {
 /**
  * 8. Admin: Exportar toda la base de datos
  */
-function apiAdminExportAll(adminDni) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso denegado" };
+function apiAdminExportAll(adminDni, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso denegado o sesión expirada." };
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  
+
   const atdSheet = ss.getSheetByName(getSheetName("hoja_atd_atc", DEFAULT_CONFIG.SHEET_ATD_ATC));
   const appSheet = ss.getSheetByName(getSheetName("hoja_app", DEFAULT_CONFIG.SHEET_APP));
   const userSheet = ss.getSheetByName(getSheetName("hoja_usuarios", DEFAULT_CONFIG.SHEET_USERS));
@@ -654,6 +746,14 @@ function apiAdminExportAll(adminDni) {
     users: userSheet ? userSheet.getDataRange().getValues() : [],
     logs: logSheet ? logSheet.getDataRange().getValues() : []
   };
+}
+
+/**
+ * Helper: Validar rol de admin + token de sesión activo
+ */
+function checkAdminAuth(dni, token) {
+  if (!verifySession(dni, token, true)) return false;
+  return checkAdminRole(dni);
 }
 
 /**
@@ -713,11 +813,13 @@ function apiGetIpressControl() {
 /**
  * 10. Guardar estado de IPRESS en la hoja CONFIG (solo administradores)
  */
-function apiAdminSaveIpressControl(adminDni, ipressStatus) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso no autorizado para administrar IPRESS" };
+function apiAdminSaveIpressControl(adminDni, ipressStatus, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso no autorizado o sesión expirada para administrar IPRESS." };
   }
+  const lock = LockService.getScriptLock();
   try {
+    lock.waitLock(10000);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     let confSheet = ss.getSheetByName(DEFAULT_CONFIG.SHEET_CONFIG);
     if (!confSheet) {
@@ -745,6 +847,8 @@ function apiAdminSaveIpressControl(adminDni, ipressStatus) {
     };
   } catch (err) {
     return { success: false, message: "Error al guardar en CONFIG: " + err.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
@@ -753,15 +857,18 @@ function apiAdminSaveIpressControl(adminDni, ipressStatus) {
  * Conserva intactas las contraseñas personalizadas que ya fueron cambiadas
  * y solo registra al personal nuevo con su DNI como clave inicial.
  */
-function apiAdminSyncUsers(adminDni, usersList) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso no autorizado para sincronizar usuarios." };
+function apiAdminSyncUsers(adminDni, usersList, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso no autorizado o sesión expirada para sincronizar usuarios." };
   }
   if (!usersList || !Array.isArray(usersList) || usersList.length === 0) {
     return { success: false, message: "Lista de usuarios vacía o no válida." };
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheetName = getSheetName("hoja_usuarios", DEFAULT_CONFIG.SHEET_USERS);
   let sheet = ss.getSheetByName(sheetName);
   if (!sheet) {
@@ -836,6 +943,9 @@ function apiAdminSyncUsers(adminDni, usersList) {
     updated: updatedCount,
     added: addedCount
   };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
 }
 
 /**
@@ -877,11 +987,13 @@ function apiGetEnabledYears() {
 /**
  * 13. Guardar lista de años habilitados en la hoja CONFIG (solo administradores)
  */
-function apiAdminSaveEnabledYears(adminDni, years) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso no autorizado para configurar periodos anuales." };
+function apiAdminSaveEnabledYears(adminDni, years, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso no autorizado o sesión expirada para configurar periodos anuales." };
   }
+  const lock = LockService.getScriptLock();
   try {
+    lock.waitLock(10000);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     let confSheet = ss.getSheetByName(DEFAULT_CONFIG.SHEET_CONFIG);
     if (!confSheet) {
@@ -909,22 +1021,93 @@ function apiAdminSaveEnabledYears(adminDni, years) {
     };
   } catch (err) {
     return { success: false, message: "Error al guardar años en CONFIG: " + err.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+/**
+ * 13b. Obtener y guardar Comunicado Institucional en CONFIG
+ */
+function getNotice() {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const confSheet = ss.getSheetByName(DEFAULT_CONFIG.SHEET_CONFIG);
+    if (!confSheet) return null;
+    const data = confSheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim().toLowerCase() === "comunicado_institucional" && data[i][1]) {
+        const val = data[i][1];
+        if (typeof val === "object") return val;
+        return JSON.parse(String(val));
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+function apiGetNotice() {
+  return { success: true, comunicado: getNotice() };
+}
+
+function apiAdminSaveNotice(params, token) {
+  const adminDni = params.adminDni || DEFAULT_CONFIG.ADMIN_DEFAULT_DNI;
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso no autorizado o sesión expirada para publicar comunicados." };
+  }
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let confSheet = ss.getSheetByName(DEFAULT_CONFIG.SHEET_CONFIG);
+    if (!confSheet) {
+      confSheet = ss.insertSheet(DEFAULT_CONFIG.SHEET_CONFIG);
+      confSheet.appendRow(["clave", "valor", "descripcion"]);
+    }
+    const noticeObj = {
+      activo: params.activo !== false && params.activo !== "false",
+      titulo: String(params.titulo || "").trim(),
+      mensaje: String(params.mensaje || "").trim(),
+      fecha: params.fecha || new Date().toISOString()
+    };
+    const jsonStr = JSON.stringify(noticeObj);
+    const data = confSheet.getDataRange().getValues();
+    let foundRow = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (String(data[i][0]).trim().toLowerCase() === "comunicado_institucional") {
+        foundRow = i + 1;
+        break;
+      }
+    }
+    if (foundRow > 0) {
+      confSheet.getRange(foundRow, 2).setValue(jsonStr);
+      confSheet.getRange(foundRow, 3).setValue("Comunicado institucional visible para todo el personal (JSON)");
+    } else {
+      confSheet.appendRow(["comunicado_institucional", jsonStr, "Comunicado institucional visible para todo el personal (JSON)"]);
+    }
+    return { success: true, message: "Comunicado publicado en Google Sheets para todo el personal." };
+  } catch (err) {
+    return { success: false, message: "Error al guardar comunicado: " + err.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 
 /**
  * 14. Sincronización masiva de DATA_DIARIO directamente a Google Sheets
- * Soporta reemplazo limpio por mes o actualización completa de filas
+ * Soporta envío en lotes (appendMode: true en paquetes 2..N) y reemplazo limpio por mes.
  */
-function apiAdminSyncDiario(adminDni, rows, replaceMonths) {
-  if (!checkAdminRole(adminDni)) {
-    return { success: false, message: "Acceso no autorizado para actualizar DATA_DIARIO." };
+function apiAdminSyncDiario(adminDni, rows, replaceMonths, appendMode, token) {
+  if (!checkAdminAuth(adminDni, token)) {
+    return { success: false, message: "Acceso no autorizado o sesión expirada para actualizar DATA_DIARIO." };
   }
   if (!rows || !Array.isArray(rows) || rows.length === 0) {
     return { success: false, message: "No se proporcionaron filas para sincronizar." };
   }
 
+  const lock = LockService.getScriptLock();
   try {
+    lock.waitLock(20000);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sheetName = getSheetName("hoja_diario", DEFAULT_CONFIG.SHEET_DIARIO);
     let ws = ss.getSheetByName(sheetName);
@@ -943,17 +1126,36 @@ function apiAdminSyncDiario(adminDni, rows, replaceMonths) {
       ws.appendRow(diarioHeader);
     }
 
-    // Si replaceMonths viene especificado (ej: ["ENE", "FEB"]) o si es completo
-    let existingData = ws.getDataRange().getValues();
-    let headerRow = existingData.length > 0 ? existingData[0] : diarioHeader;
+    const numCols = diarioHeader.length;
+    const sanitizeRow = function(r) {
+      const cleanRow = [];
+      for (let c = 0; c < numCols; c++) {
+        cleanRow.push(r[c] !== undefined && r[c] !== null ? r[c] : 0);
+      }
+      return cleanRow;
+    };
+
+    // Modo anexado para paquetes 2..N: no borra ni reescribe los paquetes previos
+    if (appendMode === true) {
+      const sanitizedBatch = rows.map(sanitizeRow);
+      const startRow = Math.max(2, ws.getLastRow() + 1);
+      ws.getRange(startRow, 1, sanitizedBatch.length, numCols).setValues(sanitizedBatch);
+      return {
+        success: true,
+        message: "Lote anexado a DATA_DIARIO (" + sanitizedBatch.length + " filas)."
+      };
+    }
+
+    // Paquete 1 o envío único: conservar meses no incluidos en replaceMonths
+    const existingData = ws.getDataRange().getValues();
+    const headerRow = existingData.length > 0 ? existingData[0] : diarioHeader;
     let finalRows = [];
 
-    let monthsToReplace = new Set();
+    const monthsToReplace = new Set();
     if (replaceMonths && Array.isArray(replaceMonths)) {
       replaceMonths.forEach(function(m) { monthsToReplace.add(String(m).trim().toUpperCase()); });
     }
 
-    // Filtrar filas existentes: conservar las de meses que NO se están reemplazando
     if (existingData.length > 1 && monthsToReplace.size > 0) {
       for (let i = 1; i < existingData.length; i++) {
         const rowMonth = String(existingData[i][0]).trim().toUpperCase();
@@ -962,31 +1164,19 @@ function apiAdminSyncDiario(adminDni, rows, replaceMonths) {
         }
       }
     } else if (!replaceMonths || monthsToReplace.size === 0) {
-      // Reemplazo total
       finalRows = [];
     }
 
-    // Agregar las nuevas filas
     for (let j = 0; j < rows.length; j++) {
       finalRows.push(rows[j]);
     }
 
-    // Limpiar hoja y reescribir
     ws.clearContents();
     ws.appendRow(headerRow);
 
     if (finalRows.length > 0) {
-      const numCols = headerRow.length;
-      // Normalizar filas a la longitud exacta de columnas
-      const sanitizedRows = finalRows.map(function(r) {
-        let cleanRow = [];
-        for (let c = 0; c < numCols; c++) {
-          cleanRow.push(r[c] !== undefined && r[c] !== null ? r[c] : 0);
-        }
-        return cleanRow;
-      });
-
-      ws.getRange(2, 1, sanitizedRows.length, numCols).setValues(sanitizedRows);
+      const sanitizedRows = finalRows.map(sanitizeRow);
+      ws.getRange(2, 1, sanitizedRows.length, headerRow.length).setValues(sanitizedRows);
     }
 
     return {
@@ -995,6 +1185,8 @@ function apiAdminSyncDiario(adminDni, rows, replaceMonths) {
     };
   } catch (err) {
     return { success: false, message: "Error al sincronizar DATA_DIARIO: " + err.toString() };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
   }
 }
 

@@ -40,11 +40,52 @@
     });
   }
 
-  // Alternar entre temas
-  window.toggleTheme = function () {
+  // Alternar entre temas con View Transition circular suave
+  window.toggleTheme = function (event) {
     const current = document.documentElement.getAttribute("data-theme") || "light";
     const next = current === "dark" ? "light" : "dark";
-    applyTheme(next);
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (!document.startViewTransition || reduced) {
+      applyTheme(next);
+      return;
+    }
+
+    let x = window.innerWidth / 2;
+    let y = 0;
+    if (event && typeof event.clientX === "number" && (event.clientX !== 0 || event.clientY !== 0)) {
+      x = event.clientX;
+      y = event.clientY;
+    } else if (event && event.currentTarget && event.currentTarget.getBoundingClientRect) {
+      const r = event.currentTarget.getBoundingClientRect();
+      x = r.left + r.width / 2;
+      y = r.top + r.height / 2;
+    }
+
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
+
+    const transition = document.startViewTransition(() => {
+      applyTheme(next);
+    });
+
+    transition.ready.then(() => {
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${endRadius}px at ${x}px ${y}px)`
+          ]
+        },
+        {
+          duration: 420,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          pseudoElement: "::view-transition-new(root)"
+        }
+      );
+    }).catch(() => {});
   };
 
   // Inicialización inmediata para evitar parpadeo

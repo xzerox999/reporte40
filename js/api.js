@@ -9,9 +9,79 @@ const Api = {
   // Caché de datos demo
   _demoData: null,
 
+  // Almacenamiento IndexedDB para bases grandes (>5MB, evita QuotaExceededError de localStorage)
+  _openIdb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        resolve(null);
+        return;
+      }
+      const req = indexedDB.open("reporte40_db", 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("kv")) db.createObjectStore("kv");
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  },
+
+  async getDemoOverride() {
+    try {
+      const db = await this._openIdb();
+      if (!db) return null;
+      return await new Promise((resolve) => {
+        const tx = db.transaction("kv", "readonly");
+        const req = tx.objectStore("kv").get("DEMO_DATA_OVERRIDE");
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async setDemoOverride(data) {
+    try {
+      localStorage.removeItem("DEMO_DATA_OVERRIDE");
+    } catch (e) {}
+    const db = await this._openIdb();
+    if (!db) {
+      localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(data));
+      return true;
+    }
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("kv", "readwrite");
+      tx.objectStore("kv").put(data, "DEMO_DATA_OVERRIDE");
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  },
+
+  async clearDemoOverride() {
+    try {
+      localStorage.removeItem("DEMO_DATA_OVERRIDE");
+    } catch (e) {}
+    try {
+      const db = await this._openIdb();
+      if (!db) return;
+      await new Promise((resolve) => {
+        const tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").delete("DEMO_DATA_OVERRIDE");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    } catch (e) {}
+  },
+
   async loadDemoData() {
     if (!this._demoData) {
-      // 0. Si hay datos actualizados subidos por el administrador en localStorage
+      // 0. Revisar IndexedDB (bases grandes) y luego localStorage (legado)
+      const idbOverride = await this.getDemoOverride();
+      if (idbOverride && typeof idbOverride === "object") {
+        this._demoData = idbOverride;
+        return this._demoData;
+      }
       const override = localStorage.getItem("DEMO_DATA_OVERRIDE");
       if (override) {
         try {

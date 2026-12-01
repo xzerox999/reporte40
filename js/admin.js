@@ -263,7 +263,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       const esc = Utils.escapeHtml;
       tr.innerHTML = `
         <td><strong class="text-main">${esc(u.dni)}</strong></td>
-        <td>${esc(u.nombre)}</td>
+        <td>
+          <button type="button" class="btn btn-link p-0 text-start fw-semibold text-decoration-none text-main btn-user-drawer" data-dni="${esc(u.dni)}" title="Ver ficha rápida">
+            ${esc(u.nombre)}
+          </button>
+        </td>
         <td><span class="badge-custom badge-info">${esc(u.establecimiento || "-")}</span></td>
         <td>${esc(u.microred || "-")}</td>
         <td class="small text-muted">${esc(u.colegio || "-")}</td>
@@ -311,6 +315,75 @@ document.addEventListener("DOMContentLoaded", async () => {
         window.open("dashboard.html", "_blank");
       });
     });
+
+    // Vincular ficha rápida (Offcanvas)
+    usersTableBody.querySelectorAll(".btn-user-drawer").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const targetDni = btn.getAttribute("data-dni");
+        openUserQuickDrawer(targetDni);
+      });
+    });
+  }
+
+  function openUserQuickDrawer(dni) {
+    const drawerEl = document.getElementById("userQuickDrawer");
+    if (!drawerEl || typeof bootstrap === "undefined") return;
+    const u = allUsers.find(x => Api.matchesDni(x.dni, dni)) || (window.DEMO_DATA?.usuarios?.[dni]);
+    if (!u) return;
+
+    const avatar = document.getElementById("drawerUserAvatar");
+    const title = document.getElementById("userQuickDrawerLabel");
+    const dniEl = document.getElementById("drawerUserDni");
+    const estabEl = document.getElementById("drawerUserEstab");
+    const mrEl = document.getElementById("drawerUserMicrored");
+    const colEl = document.getElementById("drawerUserColegio");
+    const kpiAtc = document.getElementById("drawerKpiAtc");
+    const kpiAtd = document.getElementById("drawerKpiAtd");
+    const kpiApp = document.getElementById("drawerKpiApp");
+
+    if (avatar) avatar.textContent = Utils.getInitials(u.nombre || "PS");
+    if (title) title.textContent = u.nombre || "Profesional";
+    if (dniEl) dniEl.textContent = `DNI: ${u.dni}`;
+    if (estabEl) estabEl.textContent = u.establecimiento || "-";
+    if (mrEl) mrEl.textContent = u.microred || "-";
+    if (colEl) colEl.textContent = u.colegio || "No registrado";
+
+    const atdMatch = Api.findInMapByDni(u.dni, window.DEMO_DATA?.atd_atc);
+    const appMatch = Api.findInMapByDni(u.dni, window.DEMO_DATA?.app);
+    const totAtc = Number(atdMatch?.data?.consolidado?.total_atc || atdMatch?.data?.total_atc || 0);
+    const totAtd = Number(atdMatch?.data?.consolidado?.total_atd || atdMatch?.data?.total_atd || 0);
+    const totApp = Number(appMatch?.data?.consolidado?.total || appMatch?.data?.total || 0);
+
+    if (kpiAtc) kpiAtc.textContent = totAtc.toLocaleString();
+    if (kpiAtd) kpiAtd.textContent = totAtd.toLocaleString();
+    if (kpiApp) kpiApp.textContent = totApp.toLocaleString();
+
+    const drawer = bootstrap.Offcanvas.getOrCreateInstance(drawerEl);
+    const btnSim = document.getElementById("drawerBtnSimulate");
+    const btnSerums = document.getElementById("drawerBtnSerums");
+    const btnReset = document.getElementById("drawerBtnReset");
+
+    if (btnSim) {
+      btnSim.onclick = () => {
+        drawer.hide();
+        sessionStorage.setItem("impersonate_user_dni", u.dni);
+        window.open("dashboard.html", "_blank");
+      };
+    }
+    if (btnSerums) {
+      btnSerums.onclick = () => {
+        drawer.hide();
+        openSerumsModal(u.dni);
+      };
+    }
+    if (btnReset) {
+      btnReset.onclick = () => {
+        drawer.hide();
+        openResetModal(u.dni, u.nombre);
+      };
+    }
+
+    drawer.show();
   }
 
   // Filtro de personal en tiempo real
@@ -691,13 +764,22 @@ document.addEventListener("DOMContentLoaded", async () => {
         window.DEMO_DATA.comunicado = noticeData;
       }
 
-      // Si existe DEMO_DATA_OVERRIDE, sincronizarlo
+      // Si existe DEMO_DATA_OVERRIDE, sincronizarlo en IndexedDB/localStorage
+      if (typeof Api.getDemoOverride === "function") {
+        const idbOv = await Api.getDemoOverride();
+        if (idbOv) {
+          idbOv.comunicado = noticeData;
+          await Api.setDemoOverride(idbOv).catch(() => {});
+        }
+      }
       const override = localStorage.getItem("DEMO_DATA_OVERRIDE");
       if (override) {
         try {
           const parsed = JSON.parse(override);
           parsed.comunicado = noticeData;
-          localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(parsed));
+          if (typeof Api.setDemoOverride === "function") {
+            await Api.setDemoOverride(parsed).catch(() => {});
+          }
         } catch (e) { }
       }
 
@@ -1516,7 +1598,11 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
           });
 
-          localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(baseData));
+          if (typeof Api.setDemoOverride === "function") {
+            await Api.setDemoOverride(baseData);
+          } else {
+            localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(baseData));
+          }
           window.DEMO_DATA = baseData;
           Api._demoData = baseData;
 
@@ -1540,7 +1626,11 @@ document.addEventListener("DOMContentLoaded", async () => {
           }
         });
 
-        localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(parsedExcelData));
+        if (typeof Api.setDemoOverride === "function") {
+          await Api.setDemoOverride(parsedExcelData);
+        } else {
+          localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(parsedExcelData));
+        }
         window.DEMO_DATA = parsedExcelData;
         Api._demoData = parsedExcelData;
 
@@ -1578,7 +1668,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Botón Descargar demo_data.js
   if (btnDownloadDemoDataJs) {
     btnDownloadDemoDataJs.addEventListener("click", () => {
-      const dataToSave = parsedExcelData || window.DEMO_DATA;
+      const dataToSave = (parsedExcelData && !parsedExcelData.isSihce) ? parsedExcelData : (window.DEMO_DATA || Api._demoData);
       if (!dataToSave) {
         Utils.showToast("No hay datos disponibles para exportar.", "warning");
         return;
@@ -1606,7 +1696,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         variant: "danger"
       });
       if (!ok) return;
-      localStorage.removeItem("DEMO_DATA_OVERRIDE");
+      if (typeof Api.clearDemoOverride === "function") {
+        await Api.clearDemoOverride();
+      } else {
+        localStorage.removeItem("DEMO_DATA_OVERRIDE");
+      }
       Utils.showToast("Se restauraron los datos originales. Recargando...", "success", 2000);
       setTimeout(() => window.location.reload(), 900);
     });
@@ -1852,6 +1946,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
       saveEstabsStatus(false);
       updateActiveBadge();
+      const pendingBar = document.getElementById("estabsPendingBar");
+      if (pendingBar) pendingBar.classList.add("visible");
     });
 
     // Activar MicroRed seleccionada
@@ -1925,6 +2021,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       saveEstabsStatus(true);
     });
 
+    $("#btnFloatingSaveEstabs").off("click").on("click", function () {
+      saveEstabsStatus(true);
+    });
+
     function showControlAlert(msg, type = "success") {
       if (!estabsControlAlert) return;
       estabsControlAlert.className = `alert alert-${type} py-2 px-3 small fade-in`;
@@ -1942,6 +2042,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       if (showAlert) {
+        const pendingBar = document.getElementById("estabsPendingBar");
+        if (pendingBar) pendingBar.classList.remove("visible");
         showControlAlert("Sincronizando control de IPRESS con Google Sheets...", "info");
       }
 
@@ -2460,7 +2562,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           const eM = parseInt(endM.value, 10);
           const eY = parseInt(endY.value, 10);
           const periodLabel = `${MONTH_DEFS[sM].label} ${sY} a ${MONTH_DEFS[eM].label} ${eY}`;
-          const selectedEstab = estabSelect ? estabSelect.value : "ALL";
+          const estabSelectEl = document.getElementById("serumsEstabSelect");
+          const selectedEstab = estabSelectEl ? estabSelectEl.value : "ALL";
 
           // Registrar en log de auditoría
           Api.callAppsScript("logDownload", {
@@ -2689,13 +2792,26 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     });
 
+    let cmdActiveIdx = -1;
+
+    function updateCmdActiveItem() {
+      const items = cmdResults.querySelectorAll(".cmd-result-item");
+      items.forEach((el, idx) => {
+        el.classList.toggle("cmd-active", idx === cmdActiveIdx);
+        if (idx === cmdActiveIdx) el.scrollIntoView({ block: "nearest" });
+      });
+    }
+
     function renderCmdResults(query) {
       const q = (query || "").trim().toLowerCase();
+      cmdActiveIdx = -1;
       if (q.length < 2) {
         cmdResults.innerHTML = '<div class="text-muted small text-center py-3">Escribe al menos 2 caracteres para buscar personal de salud...</div>';
         return;
       }
-      const source = (allUsers && allUsers.length > 0) ? allUsers : ((window.DEMO_DATA && window.DEMO_DATA.personal) || []);
+      const source = (allUsers && allUsers.length > 0)
+        ? allUsers
+        : Object.values((window.DEMO_DATA && window.DEMO_DATA.usuarios) || {});
       const matches = source.filter(u =>
         String(u.dni || "").toLowerCase().includes(q) ||
         String(u.nombre || "").toLowerCase().includes(q) ||
@@ -2707,15 +2823,17 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
       }
 
-      cmdResults.innerHTML = matches.map(u => {
+      cmdResults.innerHTML = matches.map((u, idx) => {
         const dniEsc = Utils.escapeHtml(u.dni);
         const nameEsc = Utils.escapeHtml(u.nombre);
-        const estabEsc = Utils.escapeHtml(u.establecimiento || "-");
+        const nameHl = Utils.highlightMatch(u.nombre || "", q);
+        const dniHl = Utils.highlightMatch(u.dni || "", q);
+        const estabHl = Utils.highlightMatch(u.establecimiento || "-", q);
         return `
-          <div class="cmd-result-item">
+          <div class="cmd-result-item ${idx === 0 ? "cmd-active" : ""}" data-dni="${dniEsc}" data-name="${nameEsc}">
             <div class="min-w-0">
-              <div class="fw-bold text-main text-truncate">${nameEsc}</div>
-              <div class="small text-muted text-truncate">DNI: ${dniEsc} • ${estabEsc}</div>
+              <div class="fw-bold text-main text-truncate">${nameHl}</div>
+              <div class="small text-muted text-truncate">DNI: ${dniHl} • ${estabHl}</div>
             </div>
             <div class="d-flex gap-1 flex-shrink-0">
               <button type="button" class="btn btn-sm btn-outline-primary cmd-act-sim" data-dni="${dniEsc}" title="Simular sesión"><i class="bi bi-eye"></i> Simular</button>
@@ -2725,9 +2843,30 @@ document.addEventListener("DOMContentLoaded", async () => {
           </div>
         `;
       }).join("");
+      cmdActiveIdx = 0;
     }
 
     cmdInput.addEventListener("input", () => renderCmdResults(cmdInput.value));
+
+    cmdInput.addEventListener("keydown", (e) => {
+      const items = cmdResults.querySelectorAll(".cmd-result-item");
+      if (items.length === 0) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        cmdActiveIdx = (cmdActiveIdx + 1) % items.length;
+        updateCmdActiveItem();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        cmdActiveIdx = (cmdActiveIdx - 1 + items.length) % items.length;
+        updateCmdActiveItem();
+      } else if (e.key === "Enter" && cmdActiveIdx >= 0 && items[cmdActiveIdx]) {
+        e.preventDefault();
+        const target = items[cmdActiveIdx];
+        const dni = target.getAttribute("data-dni");
+        cmdModal.hide();
+        openUserQuickDrawer(dni);
+      }
+    });
 
     cmdResults.addEventListener("click", (e) => {
       const simBtn = e.target.closest(".cmd-act-sim");
@@ -2736,16 +2875,24 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (simBtn) {
         const dni = simBtn.getAttribute("data-dni");
         cmdModal.hide();
-        simulateUser(dni);
+        sessionStorage.setItem("impersonate_user_dni", dni);
+        window.open("dashboard.html", "_blank");
       } else if (serumsBtn) {
         const dni = serumsBtn.getAttribute("data-dni");
         cmdModal.hide();
-        if (typeof openSerumsModalForDni === "function") openSerumsModalForDni(dni);
+        openSerumsModal(dni);
       } else if (resetBtn) {
         const dni = resetBtn.getAttribute("data-dni");
         const name = resetBtn.getAttribute("data-name");
         cmdModal.hide();
-        openResetPassModal(dni, name);
+        openResetModal(dni, name);
+      } else {
+        const row = e.target.closest(".cmd-result-item");
+        if (row) {
+          const dni = row.getAttribute("data-dni");
+          cmdModal.hide();
+          openUserQuickDrawer(dni);
+        }
       }
     });
   }

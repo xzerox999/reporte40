@@ -389,13 +389,24 @@ async function initDashboard() {
     return userAppData.por_establecimiento[selectedEstab] || null;
   }
 
-  // Renderizar Selector de Meses
+  // Renderizar Selector de Meses con indicadores visuales de producción
   function renderMonthSelector() {
+    const activeAtd = getActiveAtdDataset();
+    const activeApp = getActiveAppDataset();
     monthSelectorContainer.innerHTML = "";
+
     CONFIG.MESES.forEach((m) => {
       const isChecked = selectedMonths.includes(m.key);
+      const mAtc = (activeAtd && !activeAtd.disabled && activeAtd.meses && Number(activeAtd.meses[m.key]?.atc)) || 0;
+      const mAtd = (activeAtd && !activeAtd.disabled && activeAtd.meses && Number(activeAtd.meses[m.key]?.atd)) || 0;
+      const mApp = (activeApp && !activeApp.disabled && activeApp.meses && Number(activeApp.meses[m.key])) || 0;
+      const hasData = (mAtc + mAtd + mApp) > 0;
+
       const chip = document.createElement("div");
-      chip.className = "month-chip";
+      chip.className = `month-chip ${hasData ? "has-data" : "no-data"}`;
+      chip.title = hasData
+        ? `${m.label}: ${mAtc.toLocaleString()} ATC, ${mAtd.toLocaleString()} ATD, ${mApp.toLocaleString()} APP`
+        : `${m.label}: Sin registros de producción`;
       chip.innerHTML = `
         <input type="checkbox" id="month_${m.key}" value="${m.key}" ${isChecked ? "checked" : ""}>
         <label for="month_${m.key}">${m.key}</label>
@@ -816,10 +827,30 @@ async function initDashboard() {
         if (compositionChart) compositionChart.resize();
       }, 60);
     });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && chartContainerCard.classList.contains("chart-card-fullscreen")) {
+        btnFullscreenChart.click();
+      }
+    });
+  }
+
+  function updateMobileStickyBar() {
+    const bar = document.getElementById("mobileStickyBar");
+    const badge = document.getElementById("mobileSelectedBadge");
+    if (!bar || !badge) return;
+    const count = selectedMonths.length;
+    if (count > 0) {
+      badge.textContent = count === 1 ? "1 mes seleccionado" : `${count} meses seleccionados`;
+      bar.classList.add("visible");
+    } else {
+      bar.classList.remove("visible");
+    }
   }
 
   function onSelectionChange() {
     selectedCountBadge.textContent = `${selectedMonths.length} seleccionados`;
+    updateMobileStickyBar();
     updateDailyControlState();
     updateTablesAndKPIs();
     updateDailyView();
@@ -947,6 +978,7 @@ async function initDashboard() {
         } else {
           userEstabDisplay.textContent = selectedEstab;
         }
+        renderMonthSelector();
         updateTablesAndKPIs();
       });
     } else {
@@ -1149,10 +1181,37 @@ async function initDashboard() {
       appTableTotal.textContent = totalAPP.toLocaleString();
     }
 
-    // 3. Actualizar KPIs con efecto Contador en Vivo
+    // 3. Actualizar KPIs con efecto Contador en Vivo y Tendencias
     animateCounter(kpiATC, totalATC);
     animateCounter(kpiATD, totalATD);
     animateCounter(kpiAPP, totalAPP);
+
+    const kpiAtcTrend = document.getElementById("kpiAtcTrend");
+    const kpiAtdTrend = document.getElementById("kpiAtdTrend");
+    const kpiAppTrend = document.getElementById("kpiAppTrend");
+    const totalProd = totalATC + totalAPP;
+
+    if (selectedMonths.length > 0 && totalProd > 0 && !(activeAtd && activeAtd.disabled)) {
+      if (kpiAtcTrend) {
+        const avgM = Math.round(totalATC / selectedMonths.length);
+        kpiAtcTrend.innerHTML = `<i class="bi bi-graph-up text-primary"></i> Prom. ${avgM.toLocaleString()}/mes`;
+        kpiAtcTrend.classList.remove("d-none");
+      }
+      if (kpiAtdTrend) {
+        const ratio = totalATD > 0 ? (totalATC / totalATD).toFixed(1) : "0.0";
+        kpiAtdTrend.innerHTML = `<i class="bi bi-people text-success"></i> ${ratio} atenc./pac.`;
+        kpiAtdTrend.classList.remove("d-none");
+      }
+      if (kpiAppTrend) {
+        const share = Math.round((totalAPP / totalProd) * 100);
+        kpiAppTrend.innerHTML = `<i class="bi bi-pie-chart text-primary"></i> ${share}% del total`;
+        kpiAppTrend.classList.remove("d-none");
+      }
+    } else {
+      if (kpiAtcTrend) kpiAtcTrend.classList.add("d-none");
+      if (kpiAtdTrend) kpiAtdTrend.classList.add("d-none");
+      if (kpiAppTrend) kpiAppTrend.classList.add("d-none");
+    }
 
     // 4. Actualizar Insights (Récords Personales) y ambos gráficos
     const finalHis = hasAnySihce ? sumPeriodHis : totalATC;
@@ -1899,6 +1958,11 @@ async function initDashboard() {
 
   // 3. Descarga de PDF y Vista Previa en Modal
   downloadPdfBtn.addEventListener("click", runPdfDownload);
+
+  const mobileDownloadBtn = document.getElementById("mobileDownloadBtn");
+  const mobilePreviewBtn = document.getElementById("mobilePreviewBtn");
+  if (mobileDownloadBtn) mobileDownloadBtn.addEventListener("click", runPdfDownload);
+  if (mobilePreviewBtn && previewPdfBtn) mobilePreviewBtn.addEventListener("click", () => previewPdfBtn.click());
 
   let currentPreviewBlobUrl = null;
   let pdfPreviewModalInstance = null;

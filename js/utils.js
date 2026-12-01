@@ -192,7 +192,49 @@ const Utils = {
 
     toast.querySelector(".r40-toast-close").addEventListener("click", dismiss);
     container.appendChild(toast);
+    requestAnimationFrame(() => {
+      toast.classList.add("r40-toast-show");
+    });
     setTimeout(dismiss, duration);
+  },
+
+  /**
+   * Copia texto al portapapeles con notificación Toast.
+   */
+  async copyToClipboard(text, successMsg = "Código copiado al portapapeles") {
+    const str = String(text || "").trim();
+    if (!str) return false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(str);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = str;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      this.showToast(successMsg, "success", 2400);
+      return true;
+    } catch (e) {
+      this.showToast("No se pudo copiar automáticamente.", "warning", 2600);
+      return false;
+    }
+  },
+
+  /**
+   * Resalta coincidencias de búsqueda de forma segura (sin XSS).
+   */
+  highlightMatch(text, query) {
+    const safeText = this.escapeHtml(text);
+    const q = String(query || "").trim();
+    if (!q) return safeText;
+    const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`(${escapedQ})`, "gi");
+    return safeText.replace(regex, '<mark class="r40-mark">$1</mark>');
   },
 
   /**
