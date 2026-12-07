@@ -20,6 +20,7 @@ const ASSETS_TO_CACHE = [
   "./js/pwa.js?v=2.4",
   "./js/dashboard.js?v=2.4",
   "./js/admin.js?v=2.4",
+  "./js/excel-worker.js?v=2.4",
   "./js/pdf-generator.js?v=2.4",
   "./assets/icon-192.png",
   "./assets/icon-512.png"

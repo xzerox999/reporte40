@@ -341,8 +341,8 @@
     </div>
 
     <!-- Tarjetas de Resumen KPI con Iconos SVG Animados -->
-    <div class="row g-3 mb-3 fade-in">
-      <div class="col-md-4">
+    <div id="kpiRow" class="row g-3 mb-3 fade-in">
+      <div class="col-md-4 kpi-main-col">
         <div class="stat-card">
           <div class="stat-icon" style="background-color: rgba(59, 130, 246, 0.15); color: #3b82f6;">
             <!-- SVG Animado Pulso ECG (Atenciones ATC) -->
@@ -362,7 +362,7 @@
         </div>
       </div>
 
-      <div class="col-md-4">
+      <div class="col-md-4 kpi-main-col">
         <div class="stat-card">
           <div class="stat-icon" style="background-color: rgba(16, 185, 129, 0.15); color: #10b981;">
             <!-- SVG Animado Personas con Onda Radar (Atendidos ATD) -->
@@ -383,7 +383,7 @@
         </div>
       </div>
 
-      <div class="col-md-4">
+      <div class="col-md-4 kpi-main-col">
         <div class="stat-card">
           <div class="stat-icon" style="background-color: rgba(99, 102, 241, 0.15); color: #6366f1;">
             <!-- SVG Animado Barras de Promoción APP -->
@@ -401,6 +401,20 @@
             <div id="kpiAPP" class="stat-number">0</div>
             <div class="stat-label">Actividades Promoción (APP)</div>
             <div id="kpiAppTrend" class="kpi-trend-pill d-none"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Indicador Aparte: Acreditaciones SITEDS (visible solo si tiene registros) -->
+      <div id="kpiAcrCol" class="col-md-3 d-none">
+        <div class="stat-card">
+          <div class="stat-icon" style="background-color: rgba(245, 158, 11, 0.16); color: #f59e0b;">
+            <i class="bi bi-patch-check-fill fs-4"></i>
+          </div>
+          <div>
+            <div id="kpiACR" class="stat-number">0</div>
+            <div class="stat-label">Acreditaciones (SITEDS)</div>
+            <div id="kpiAcrTrend" class="kpi-trend-pill d-none"></div>
           </div>
         </div>
       </div>

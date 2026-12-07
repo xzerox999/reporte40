@@ -355,10 +355,11 @@
 
           <p class="text-muted small mb-3">
             Sube el archivo Excel que deseas actualizar o incorporar a la base de datos:
-            <br>• <strong>Reporte 40 HIS General</strong> (<code>REPORTE 40 2026.xlsx</code>) — Atenciones médicas y actividades de promoción APP.
+            <br>• <strong>Reporte 40 HIS General</strong> (<code>REPORTE 40 2026.xlsx</code> — Completo o Parcial por IPRESS) — Atenciones médicas, APP y producción diaria.
             <br>• <strong>SIHCE Admisión</strong> (<code>citas_reservadas_*.xlsx</code>) — Citas agendadas por el personal de ventanilla / admisión.
             <br>• <strong>SIHCE Triaje</strong> (<code>Reporte_Triajes_*.xlsx</code>) — Evaluaciones de triaje realizadas por el personal de enfermería.
-            <br>El sistema <strong>detectará automáticamente el tipo de archivo</strong> y te mostrará un resumen previo antes de aplicar los cambios.
+            <br>• <strong>Acreditaciones SITEDS</strong> (<code>Acreditaciones.xls</code>) — Detección automática por columnas (<code>CO_AUTOCODE</code>, <code>FE_AUTODATE</code>, <code>CO_USERCODE</code>, <code>NO_USERNAME</code>).
+            <br>El sistema <strong>detectará automáticamente el tipo de archivo</strong>, respetará al resto de establecimientos y sincronizará directo con <strong>Google Sheets</strong>.
           </p>
 
           <!-- Zona Drag & Drop -->
@@ -367,7 +368,7 @@
               <i class="bi bi-file-earmark-excel"></i>
             </div>
             <h3 class="h6 fw-bold text-main mb-1">Arrastra y suelta tu archivo Excel aquí</h3>
-            <p class="text-muted small mb-3">Reporte 40, Citas Reservadas o Triajes (.xlsx, .xls)</p>
+            <p class="text-muted small mb-3">Reporte 40, Citas Reservadas, Triajes o Acreditaciones (.xlsx, .xls)</p>
             <input type="file" id="excelFileInput" accept=".xlsx, .xls" class="d-none">
             <button type="button" class="btn btn-sm btn-primary-custom" onclick="document.getElementById('excelFileInput').click()">
               <i class="bi bi-folder2-open me-1"></i> Seleccionar Archivo
@@ -419,12 +420,47 @@
             <div id="previewDetailList" class="p-2 rounded mb-3 small d-none" style="background-color: rgba(255, 255, 255, 0.04); border: 1px solid var(--border-color); max-height: 180px; overflow-y: auto;">
             </div>
 
+            <!-- Controles Inteligentes de Sincronización (IPRESS, Fusión Parcial, Meses Diarios) -->
+            <div id="excelEstabOverrideWrap" class="mb-3 p-2 rounded border d-none" style="background: var(--bg-card);">
+              <label for="excelEstabSelect" class="form-label small fw-bold text-main mb-1">
+                <i class="bi bi-hospital text-primary me-1"></i> Establecimiento (IPRESS) al que pertenecen estas Acreditaciones:
+              </label>
+              <select id="excelEstabSelect" class="form-select form-select-sm"></select>
+              <div id="excelIpressCodeHint" class="small text-muted mt-1"></div>
+            </div>
+
+            <div id="excelMergeModeWrap" class="mb-3 p-2 rounded border d-none" style="background: var(--bg-card);">
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" id="excelMergeModeSwitch" checked>
+                <label class="form-check-label small fw-bold text-main" for="excelMergeModeSwitch">
+                  Modo Fusión Parcial (actualizar solo las IPRESS / personal de este archivo sin borrar el resto de la Red)
+                </label>
+              </div>
+            </div>
+
+            <div id="excelDailyMonthsWrap" class="mb-3 p-2 rounded border d-none" style="background: var(--bg-card);">
+              <div class="small fw-bold text-main mb-2">
+                <i class="bi bi-calendar2-week text-primary me-1"></i> Meses diarios detectados (<code>ipress personal x dia</code>) para subir a Google Sheets:
+              </div>
+              <div id="excelDailyMonthsChips" class="d-flex flex-wrap gap-2"></div>
+            </div>
+
+            <div id="excelSyncProgressWrap" class="mb-3 d-none">
+              <div class="d-flex justify-content-between small mb-1">
+                <span id="excelSyncStatusText" class="fw-semibold text-primary">Preparando sincronización con Google Sheets...</span>
+                <span id="excelSyncPercentText" class="fw-bold text-main">0%</span>
+              </div>
+              <div class="progress" style="height: 8px;">
+                <div id="excelSyncProgressBar" class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%;"></div>
+              </div>
+            </div>
+
             <div class="d-flex flex-wrap gap-2 justify-content-end">
               <button id="btnCancelExcel" type="button" class="btn btn-sm btn-secondary-custom">
                 Cancelar
               </button>
               <button id="btnApplyExcel" type="button" class="btn btn-sm btn-primary-custom">
-                <i class="bi bi-check-circle-fill me-1"></i> Aplicar y Guardar a la Base de Datos
+                <i class="bi bi-cloud-check-fill me-1"></i> Aplicar y Sincronizar con Google Sheets
               </button>
             </div>
           </div>

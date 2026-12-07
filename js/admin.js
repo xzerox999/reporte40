@@ -829,47 +829,203 @@ document.addEventListener("DOMContentLoaded", async () => {
   const btnDownloadDemoDataJs = document.getElementById("btnDownloadDemoDataJs");
   const btnResetOriginalData = document.getElementById("btnResetOriginalData");
 
+  const excelEstabOverrideWrap = document.getElementById("excelEstabOverrideWrap");
+  const excelEstabSelect = document.getElementById("excelEstabSelect");
+  const excelIpressCodeHint = document.getElementById("excelIpressCodeHint");
+  const excelMergeModeWrap = document.getElementById("excelMergeModeWrap");
+  const excelMergeModeSwitch = document.getElementById("excelMergeModeSwitch");
+  const excelDailyMonthsWrap = document.getElementById("excelDailyMonthsWrap");
+  const excelDailyMonthsChips = document.getElementById("excelDailyMonthsChips");
+  const excelSyncProgressWrap = document.getElementById("excelSyncProgressWrap");
+  const excelSyncStatusText = document.getElementById("excelSyncStatusText");
+  const excelSyncPercentText = document.getElementById("excelSyncPercentText");
+  const excelSyncProgressBar = document.getElementById("excelSyncProgressBar");
+
   let parsedExcelData = null;
 
-  if (excelDropZone && excelFileInput) {
-    excelDropZone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      excelDropZone.classList.add("dragover");
-    });
-
-    excelDropZone.addEventListener("dragleave", () => {
-      excelDropZone.classList.remove("dragover");
-    });
-
-    excelDropZone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      excelDropZone.classList.remove("dragover");
-      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        handleExcelFile(e.dataTransfer.files[0]);
-      }
-    });
-
-    excelFileInput.addEventListener("change", (e) => {
-      if (e.target.files && e.target.files.length > 0) {
-        handleExcelFile(e.target.files[0]);
-      }
-    });
+  function setExcelSyncProgress(pct, text) {
+    if (!excelSyncProgressWrap) return;
+    excelSyncProgressWrap.classList.remove("d-none");
+    if (excelSyncProgressBar) excelSyncProgressBar.style.width = `${Math.min(100, Math.max(0, pct))}%`;
+    if (excelSyncPercentText) excelSyncPercentText.textContent = `${Math.round(pct)}%`;
+    if (excelSyncStatusText && text) excelSyncStatusText.textContent = text;
   }
 
-  // Procesar archivo Excel con SheetJS
+  function populateExcelEstabSelect(ipressCodes) {
+    if (!excelEstabSelect) return;
+    const estabSet = new Set(["SAN SEBASTIAN", "SAN JERONIMO", "RONDOCAN", "URCOS", "ACOMAYO", "PARURO", "PAUCARTAMBO"]);
+    (allUsers || []).forEach(u => {
+      if (u.establecimiento) estabSet.add(u.establecimiento.trim().toUpperCase());
+      if (Array.isArray(u.establecimientos)) {
+        u.establecimientos.forEach(e => { if (e) estabSet.add(e.trim().toUpperCase()); });
+      }
+    });
+    const sorted = Array.from(estabSet).sort();
+    excelEstabSelect.innerHTML = sorted.map(e => `<option value="${Utils.escapeHtml(e)}">${Utils.escapeHtml(e)}</option>`).join("");
+
+    const renipressDefaults = { "00002301": "SAN SEBASTIAN", "2301": "SAN SEBASTIAN" };
+    let matchedEstab = "";
+    if (Array.isArray(ipressCodes)) {
+      for (const code of ipressCodes) {
+        const clean = String(code || "").trim();
+        if (renipressDefaults[clean]) {
+          matchedEstab = renipressDefaults[clean];
+          break;
+        }
+      }
+    }
+    if (matchedEstab && sorted.includes(matchedEstab)) {
+      excelEstabSelect.value = matchedEstab;
+    }
+    if (excelIpressCodeHint) {
+      excelIpressCodeHint.textContent = ipressCodes && ipressCodes.length > 0
+        ? `Código RENIPRESS detectado en el archivo: ${ipressCodes.join(", ")}`
+        : "Confirma el establecimiento al que pertenece este archivo.";
+    }
+  }
+
+  function presentWorkerResult(res, file) {
+    if (excelEstabOverrideWrap) excelEstabOverrideWrap.classList.add("d-none");
+    if (excelMergeModeWrap) excelMergeModeWrap.classList.add("d-none");
+    if (excelDailyMonthsWrap) excelDailyMonthsWrap.classList.add("d-none");
+    if (excelSyncProgressWrap) excelSyncProgressWrap.classList.add("d-none");
+
+    previewFileName.textContent = file.name;
+    previewFileSize.textContent = (file.size / (1024 * 1024)).toFixed(2) + " MB";
+
+    if (res.kind === "ACREDITACIONES" || res.kind === "CITAS" || res.kind === "TRIAJES") {
+      parsedExcelData = { ...res, file };
+      const staffCount = Object.keys(res.sihceData || {}).length;
+      previewSheetsBadge.textContent = res.sihceLabel;
+      previewSheetsBadge.className = res.kind === "ACREDITACIONES"
+        ? "badge-custom badge-warning"
+        : (res.kind === "TRIAJES" ? "badge-custom badge-success" : "badge-custom badge-info");
+
+      previewAtdCount.textContent = (res.totalItems || 0).toLocaleString();
+      if (previewAtdLabel) previewAtdLabel.textContent = res.kind === "ACREDITACIONES" ? "Acreditaciones" : (res.kind === "TRIAJES" ? "Total Triajes" : "Total Citas");
+      previewAppCount.textContent = staffCount.toLocaleString();
+      if (previewAppLabel) previewAppLabel.textContent = "Personal Único";
+      previewUsersCount.textContent = String(res.daysCount || 0);
+      if (previewUsersLabel) previewUsersLabel.textContent = "Días con Registro";
+      previewMonthsCount.textContent = (res.months || []).join(", ") || "-";
+      if (previewMonthsLabel) previewMonthsLabel.textContent = "Mes(es) Afectado(s)";
+
+      if (res.kind === "ACREDITACIONES" && excelEstabOverrideWrap) {
+        populateExcelEstabSelect(res.ipressCodes);
+        excelEstabOverrideWrap.classList.remove("d-none");
+      }
+
+      if (previewDetailList) {
+        previewDetailList.classList.remove("d-none");
+        const topStaff = Object.keys(res.sihceData || {}).sort((a, b) => res.sihceData[b].total - res.sihceData[a].total).slice(0, 12);
+        const sysNote = res.skippedSystem ? ` <span class="badge bg-secondary-subtle text-secondary ms-1">${res.skippedSystem} de sistema (UP_MINSA) omitidas</span>` : "";
+        let html = `<div class="fw-bold mb-1 text-primary"><i class="bi bi-people me-1"></i> Personal detectado (${staffCount} trabajadores):${sysNote}</div><div class="row g-2">`;
+        topStaff.forEach(dni => {
+          const item = res.sihceData[dni];
+          const uMatch = Api.findInMapByDni(dni, window.DEMO_DATA?.usuarios || {});
+          const uName = uMatch?.data?.nombre || item.nombre || `Personal DNI ${dni}`;
+          html += `<div class="col-sm-6"><span class="badge bg-body text-main border me-1">${dni}</span> ${Utils.escapeHtml(uName)}: <strong class="text-primary">${item.total.toLocaleString()}</strong></div>`;
+        });
+        html += `</div>`;
+        previewDetailList.innerHTML = html;
+      }
+
+      excelPreviewCard.classList.remove("d-none");
+      showExcelAlert(`¡Archivo de ${res.sihceLabel} analizado en segundo plano! Presiona 'Aplicar y Sincronizar con Google Sheets'.`, "success");
+      return;
+    }
+
+    // Reporte 40 HIS (Completo o Parcial)
+    const isPartial = (res.estabs || []).length > 0 && (res.estabs || []).length < 50;
+    parsedExcelData = {
+      ...res,
+      comunicado: (window.DEMO_DATA && window.DEMO_DATA.comunicado) || { activo: false, titulo: "", mensaje: "" },
+      generado: new Date().toISOString()
+    };
+
+    previewSheetsBadge.textContent = isPartial ? `Parcial (${res.estabs.length} IPRESS)` : `${res.sheetsCount} hojas (${res.estabs.length} IPRESS)`;
+    previewSheetsBadge.className = isPartial ? "badge-custom badge-warning" : "badge-custom badge-success";
+
+    if (previewAtdLabel) previewAtdLabel.textContent = "Registros ATD/ATC";
+    if (previewAppLabel) previewAppLabel.textContent = "Registros APP";
+    if (previewUsersLabel) previewUsersLabel.textContent = "Personal Único";
+    if (previewMonthsLabel) previewMonthsLabel.textContent = "Diario Detectado";
+
+    previewAtdCount.textContent = (res.atdValidCount || 0).toLocaleString();
+    previewAppCount.textContent = (res.appValidCount || 0).toLocaleString();
+    previewUsersCount.textContent = Object.keys(res.usuarios || {}).length.toLocaleString();
+    previewMonthsCount.textContent = (res.diarioMonths || []).length > 0 ? res.diarioMonths.join(", ") : "Solo mensual";
+
+    if (previewDetailList) {
+      if (isPartial) {
+        previewDetailList.classList.remove("d-none");
+        previewDetailList.innerHTML = `<div class="fw-bold text-warning mb-1"><i class="bi bi-shield-check me-1"></i> Establecimientos incluidos (${res.estabs.length}):</div><div class="text-muted">${res.estabs.map(e => Utils.escapeHtml(e)).join(", ")}</div>`;
+      } else {
+        previewDetailList.classList.add("d-none");
+      }
+    }
+
+    if (excelMergeModeWrap && excelMergeModeSwitch) {
+      excelMergeModeWrap.classList.remove("d-none");
+      excelMergeModeSwitch.checked = isPartial;
+    }
+
+    if (excelDailyMonthsWrap && excelDailyMonthsChips && res.diarioMonths && res.diarioMonths.length > 0) {
+      excelDailyMonthsWrap.classList.remove("d-none");
+      const lastM = res.diarioMonths[res.diarioMonths.length - 1];
+      excelDailyMonthsChips.innerHTML = res.diarioMonths.map(m => {
+        const cnt = Object.keys(res.diarioBlocks[m] || {}).length;
+        const checked = m === lastM ? "checked" : "";
+        return `
+          <label class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
+            <input type="checkbox" class="form-check-input m-0 excel-daily-month-cb" value="${m}" ${checked}>
+            <span>${m} (${cnt})</span>
+          </label>
+        `;
+      }).join("");
+    }
+
+    excelPreviewCard.classList.remove("d-none");
+    showExcelAlert("¡Reporte 40 analizado! Revisa las opciones y presiona 'Aplicar y Sincronizar con Google Sheets'.", "success");
+  }
+
+  // Procesar archivo Excel usando Web Worker (con fallback para file://)
   function handleExcelFile(file) {
     if (!file.name.match(/\.(xlsx|xls)$/i)) {
       showExcelAlert("Por favor sube un archivo Excel válido (.xlsx o .xls)", "danger");
       return;
     }
 
-    showExcelAlert('<span class="spinner-border spinner-border-sm me-2"></span> Analizando archivo Excel...', "info");
+    showExcelAlert('<span class="spinner-border spinner-border-sm me-2"></span> Leyendo archivo en segundo plano (sin congelar la pantalla)...', "info");
 
     const reader = new FileReader();
     reader.onload = (e) => {
+      const buffer = e.target.result;
+      if (typeof Worker !== "undefined" && window.location.protocol !== "file:") {
+        try {
+          const worker = new Worker("js/excel-worker.js?v=2.4");
+          worker.onmessage = (ev) => {
+            worker.terminate();
+            if (ev.data && ev.data.ok) {
+              presentWorkerResult(ev.data.result, file);
+            } else {
+              showExcelAlert("Error al analizar Excel: " + (ev.data?.error || "Formato no reconocido"), "danger");
+            }
+          };
+          worker.onerror = () => {
+            worker.terminate();
+            // Fallback hilo principal
+            const workbook = XLSX.read(new Uint8Array(buffer), { type: "array" });
+            parseWorkbook(workbook, file);
+          };
+          worker.postMessage({ buffer, fileName: file.name }, [buffer]);
+          return;
+        } catch (wErr) {
+          console.warn("Fallback lector principal:", wErr);
+        }
+      }
       try {
-        const data = new Uint8Array(e.target.result);
-        const workbook = XLSX.read(data, { type: "array" });
+        const workbook = XLSX.read(new Uint8Array(buffer), { type: "array" });
         parseWorkbook(workbook, file);
       } catch (err) {
         console.error("Error al leer Excel:", err);
@@ -1470,7 +1626,30 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Botón Aplicar Cambios a la Base de Datos
+  // Helper para enviar lotes por chunks a Google Apps Script
+  async function syncChunksToAppsScript(action, rows, chunkSize, extraParamsBuilder, onProgress) {
+    if (!rows || rows.length === 0) return { success: true, count: 0 };
+    const totalChunks = Math.ceil(rows.length / chunkSize);
+    let lastMsg = "";
+    for (let i = 0; i < totalChunks; i++) {
+      const batch = rows.slice(i * chunkSize, (i + 1) * chunkSize);
+      const payload = {
+        adminDni: currentAdmin.dni,
+        rows: batch,
+        appendMode: i > 0,
+        ...(extraParamsBuilder ? extraParamsBuilder(i, totalChunks) : {})
+      };
+      const res = await Api.callAppsScript(action, payload);
+      if (!res || !res.success) {
+        throw new Error(res?.message || `Error sincronizando lote ${i + 1}/${totalChunks} en ${action}`);
+      }
+      lastMsg = res.message || lastMsg;
+      if (onProgress) onProgress(i + 1, totalChunks);
+    }
+    return { success: true, count: rows.length, message: lastMsg };
+  }
+
+  // Botón Aplicar Cambios a la Base de Datos (Google Sheets + IndexedDB)
   if (btnApplyExcel) {
     btnApplyExcel.addEventListener("click", async () => {
       if (!parsedExcelData) return;
@@ -1479,129 +1658,136 @@ document.addEventListener("DOMContentLoaded", async () => {
       btnApplyExcel.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span> Sincronizando...';
 
       try {
-        // CASO A: Archivo SIHCE (Citas o Triajes)
+        const baseData = window.DEMO_DATA || (await Api.loadDemoData()) || {};
+        if (!baseData.diario) baseData.diario = {};
+        if (!baseData.atd_atc) baseData.atd_atc = {};
+        if (!baseData.app) baseData.app = {};
+        if (!baseData.usuarios) baseData.usuarios = {};
+        if (!baseData.acreditaciones) baseData.acreditaciones = {};
+
+        // =============================================================
+        // CASO A: SIHCE (CITAS / TRIAJES) O ACREDITACIONES
+        // =============================================================
         if (parsedExcelData.isSihce) {
-          const baseData = window.DEMO_DATA || (await Api.loadDemoData()) || {};
-          if (!baseData.diario) baseData.diario = {};
-          if (!baseData.atd_atc) baseData.atd_atc = {};
-          if (!baseData.usuarios) baseData.usuarios = {};
-          if (!baseData.sihce) baseData.sihce = { citas: {}, triajes: {} };
+          const sData = parsedExcelData.sihceData || {};
+          const sType = parsedExcelData.sihceType; // "CITAS" | "TRIAJES" | "ACREDITACIONES"
+          const targetYear = parsedExcelData.year || CONFIG.ANIO || "2026";
+          const overrideEstab = (sType === "ACREDITACIONES" && excelEstabSelect) ? excelEstabSelect.value : null;
 
-          const sData = parsedExcelData.sihceData;
-          const sType = parsedExcelData.sihceType; // "CITAS" o "TRIAJES"
+          setExcelSyncProgress(15, `Preparando registros de ${parsedExcelData.sihceLabel}...`);
 
-          Object.keys(sData).forEach(dni => {
+          const compRows = [];
+          const newUsersForCloud = [];
+
+          Object.keys(sData).forEach((dni) => {
             const staffObj = sData[dni];
-            const estab = staffObj.estab || "SAN SEBASTIAN";
+            const uMatch = Api.findInMapByDni(dni, baseData.usuarios);
+            const canonicalDni = uMatch ? uMatch.key : dni;
+            const estab = overrideEstab || staffObj.estab || uMatch?.data?.establecimiento || "SAN SEBASTIAN";
 
-            // Asegurar que exista en usuarios
-            if (!baseData.usuarios[dni]) {
-              baseData.usuarios[dni] = {
-                dni,
-                nombre: `PERSONAL ${dni}`,
+            if (!baseData.usuarios[canonicalDni]) {
+              const newUser = {
+                dni: canonicalDni,
+                nombre: staffObj.nombre || `PERSONAL ${canonicalDni}`,
                 rol: "usuario",
                 establecimiento: estab,
                 establecimientos: [estab],
                 microred: "CUSCO",
-                colegio: sType === "CITAS" ? "ADMISIÓN SIHCE" : "ENFERMERÍA / TRIAJE"
+                colegio: sType === "ACREDITACIONES" ? "ACREDITACIÓN SITEDS" : (sType === "CITAS" ? "ADMISIÓN SIHCE" : "ENFERMERÍA / TRIAJE")
               };
+              baseData.usuarios[canonicalDni] = newUser;
+              newUsersForCloud.push(newUser);
             }
 
-            // Asegurar que exista en diario
-            if (!baseData.diario[dni]) baseData.diario[dni] = {};
+            const personalName = baseData.usuarios[canonicalDni].nombre || staffObj.nombre || `PERSONAL ${canonicalDni}`;
 
-            // Asegurar que exista en atd_atc
-            if (!baseData.atd_atc[dni]) {
-              baseData.atd_atc[dni] = {
-                dni,
-                personal: baseData.usuarios[dni]?.nombre || `PERSONAL ${dni}`,
-                establecimiento_principal: estab,
-                establecimientos: [estab],
-                consolidado: {
-                  meses: {},
-                  total_atc: 0,
-                  total_atd: 0
-                },
-                por_establecimiento: {
-                  [estab]: {
-                    meses: {},
-                    total_atc: 0,
-                    total_atd: 0
-                  }
-                }
-              };
-              CONFIG.MESES.forEach(m => {
-                baseData.atd_atc[dni].consolidado.meses[m.key] = { atc: 0, atd: 0 };
-                baseData.atd_atc[dni].por_establecimiento[estab].meses[m.key] = { atc: 0, atd: 0 };
-              });
-            }
-
-            Object.keys(staffObj.months).forEach(mKey => {
-              if (!baseData.diario[dni][mKey]) {
-                baseData.diario[dni][mKey] = {
-                  mes: mKey,
-                  dias: {},
-                  total_atc: 0,
-                  total_atd: 0
-                };
-                for (let d = 1; d <= 31; d++) {
-                  const dTag = (d < 10 ? "0" : "") + d;
-                  baseData.diario[dni][mKey].dias[dTag] = { atc: 0, atd: 0, citas: 0, triajes: 0 };
-                }
-              }
-
-              const mEntry = baseData.diario[dni][mKey];
-              const daysObj = staffObj.months[mKey];
-              let addedMonthSum = 0;
-
+            // Construir filas para DATA_COMPLEMENTARIA (por mes)
+            Object.keys(staffObj.months || {}).forEach((mKey) => {
+              const daysObj = staffObj.months[mKey] || {};
+              const row = [targetYear, mKey, sType, estab, canonicalDni, personalName];
+              let sumMes = 0;
               for (let d = 1; d <= 31; d++) {
                 const dTag = (d < 10 ? "0" : "") + d;
-                const prevCitas = mEntry.dias[dTag]?.citas || 0;
-                const prevTriajes = mEntry.dias[dTag]?.triajes || 0;
-                const hisAtc = Math.max(0, (mEntry.dias[dTag]?.atc || 0) - prevCitas - prevTriajes);
+                const val = Number(daysObj[dTag]) || 0;
+                row.push(val);
+                sumMes += val;
+              }
+              row.push(sumMes);
+              compRows.push(row);
 
-                const newCitas = sType === "CITAS" ? (daysObj[dTag] || 0) : prevCitas;
-                const newTriajes = sType === "TRIAJES" ? (daysObj[dTag] || 0) : prevTriajes;
+              // Actualizar en memoria local (Acreditaciones va APARTE de ATC)
+              if (sType === "ACREDITACIONES") {
+                if (!baseData.acreditaciones[canonicalDni]) {
+                  baseData.acreditaciones[canonicalDni] = { dni: canonicalDni, consolidado: { meses: {}, total: 0 }, por_establecimiento: {}, diario: {} };
+                }
+                const acrObj = baseData.acreditaciones[canonicalDni];
+                if (!acrObj.por_establecimiento[estab]) acrObj.por_establecimiento[estab] = { meses: {}, total: 0 };
+                acrObj.por_establecimiento[estab].meses[mKey] = sumMes;
+                acrObj.por_establecimiento[estab].total = Object.values(acrObj.por_establecimiento[estab].meses).reduce((a, b) => a + (Number(b) || 0), 0);
 
-                mEntry.dias[dTag] = {
-                  atc: hisAtc + newCitas + newTriajes,
-                  atd: mEntry.dias[dTag]?.atd || 0,
-                  citas: newCitas,
-                  triajes: newTriajes
+                if (!acrObj.diario[mKey]) acrObj.diario[mKey] = { dias: {}, total: 0 };
+                for (let d = 1; d <= 31; d++) {
+                  const dTag = (d < 10 ? "0" : "") + d;
+                  acrObj.diario[mKey].dias[dTag] = Number(daysObj[dTag]) || 0;
+                }
+                acrObj.diario[mKey].total = sumMes;
+
+                const consMeses = {};
+                Object.values(acrObj.por_establecimiento).forEach(pe => {
+                  Object.entries(pe.meses || {}).forEach(([mk, mv]) => {
+                    consMeses[mk] = (consMeses[mk] || 0) + (Number(mv) || 0);
+                  });
+                });
+                acrObj.consolidado = {
+                  meses: consMeses,
+                  total: Object.values(consMeses).reduce((a, b) => a + b, 0)
                 };
-                addedMonthSum += (hisAtc + newCitas + newTriajes);
-              }
-
-              mEntry.total_atc = addedMonthSum;
-              mEntry.total_triajes = Object.values(mEntry.dias).reduce((acc, d) => acc + (d.triajes || 0), 0);
-              mEntry.total_citas = Object.values(mEntry.dias).reduce((acc, d) => acc + (d.citas || 0), 0);
-
-              // Actualizar en atd_atc mensual
-              if (baseData.atd_atc[dni]?.consolidado?.meses?.[mKey]) {
-                baseData.atd_atc[dni].consolidado.meses[mKey].atc = addedMonthSum;
-              }
-              const estKey = baseData.atd_atc[dni].establecimiento_principal || estab;
-              if (baseData.atd_atc[dni]?.por_establecimiento?.[estKey]?.meses?.[mKey]) {
-                baseData.atd_atc[dni].por_establecimiento[estKey].meses[mKey].atc = addedMonthSum;
+              } else {
+                // CITAS o TRIAJES: fusionar en diario y atd_atc local
+                if (!baseData.diario[canonicalDni]) baseData.diario[canonicalDni] = {};
+                if (!baseData.diario[canonicalDni][mKey]) {
+                  const emptyDias = {};
+                  for (let d = 1; d <= 31; d++) emptyDias[(d < 10 ? "0" : "") + d] = { atc: 0, atd: 0, citas: 0, triajes: 0 };
+                  baseData.diario[canonicalDni][mKey] = { mes: mKey, dias: emptyDias, total_atc: 0, total_atd: 0 };
+                }
+                const mEntry = baseData.diario[canonicalDni][mKey];
+                let addedMonthSum = 0;
+                for (let d = 1; d <= 31; d++) {
+                  const dTag = (d < 10 ? "0" : "") + d;
+                  const prevCitas = mEntry.dias[dTag]?.citas || 0;
+                  const prevTriajes = mEntry.dias[dTag]?.triajes || 0;
+                  const hisAtc = Math.max(0, (mEntry.dias[dTag]?.atc || 0) - prevCitas - prevTriajes);
+                  const newCitas = sType === "CITAS" ? (daysObj[dTag] || 0) : prevCitas;
+                  const newTriajes = sType === "TRIAJES" ? (daysObj[dTag] || 0) : prevTriajes;
+                  mEntry.dias[dTag] = { atc: hisAtc + newCitas + newTriajes, atd: mEntry.dias[dTag]?.atd || 0, citas: newCitas, triajes: newTriajes };
+                  addedMonthSum += (hisAtc + newCitas + newTriajes);
+                }
+                mEntry.total_atc = addedMonthSum;
+                mEntry.total_triajes = Object.values(mEntry.dias).reduce((acc, d) => acc + (d.triajes || 0), 0);
+                mEntry.total_citas = Object.values(mEntry.dias).reduce((acc, d) => acc + (d.citas || 0), 0);
               }
             });
-
-            // Recalcular total anual
-            let annualSum = 0;
-            CONFIG.MESES.forEach(m => {
-              annualSum += Number(baseData.atd_atc[dni]?.consolidado?.meses?.[m.key]?.atc || 0);
-            });
-            baseData.atd_atc[dni].consolidado.total_atc = annualSum;
-            const estKey = baseData.atd_atc[dni].establecimiento_principal || estab;
-            if (baseData.atd_atc[dni]?.por_establecimiento?.[estKey]) {
-              baseData.atd_atc[dni].por_establecimiento[estKey].total_atc = annualSum;
-            }
           });
 
+          // Subir usuarios nuevos si existen
+          if (newUsersForCloud.length > 0) {
+            setExcelSyncProgress(30, `Registrando ${newUsersForCloud.length} trabajadores nuevos en USUARIOS...`);
+            await Api.callAppsScript("adminSyncUsers", { adminDni: currentAdmin.dni, users: newUsersForCloud }).catch(() => {});
+          }
+
+          // Subir a DATA_COMPLEMENTARIA en Google Sheets
+          setExcelSyncProgress(50, `Subiendo ${compRows.length} filas a DATA_COMPLEMENTARIA...`);
+          const cloudRes = await syncChunksToAppsScript(
+            "adminSyncComplementaria",
+            compRows,
+            400,
+            () => ({ anio: targetYear, tipo: sType, establecimiento: overrideEstab || "" }),
+            (idx, total) => setExcelSyncProgress(50 + Math.round((idx / total) * 40), `Subiendo lote ${idx}/${total} a Google Sheets...`)
+          );
+
+          setExcelSyncProgress(95, "Guardando copia local en IndexedDB...");
           if (typeof Api.setDemoOverride === "function") {
             await Api.setDemoOverride(baseData);
-          } else {
-            localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(baseData));
           }
           window.DEMO_DATA = baseData;
           Api._demoData = baseData;
@@ -1610,57 +1796,154 @@ document.addEventListener("DOMContentLoaded", async () => {
           updateKPIs();
           renderUsersTable(allUsers);
           renderAdminAnalytics();
+          setExcelSyncProgress(100, "¡Sincronización con Google Sheets completada!");
 
-          showExcelAlert(`¡Producción de ${parsedExcelData.sihceLabel} incorporada y reemplazada con éxito! Se sincronizaron ${parsedExcelData.totalItems.toLocaleString()} registros para ${Object.keys(sData).length} trabajadores en el mes de ${parsedExcelData.months.join(", ")}.`, "success");
+          showExcelAlert(`¡${parsedExcelData.sihceLabel} sincronizado en Google Sheets! ${cloudRes.message || ""} (${parsedExcelData.totalItems.toLocaleString()} registros).`, "success");
           excelPreviewCard.classList.add("d-none");
           if (excelFileInput) excelFileInput.value = "";
           return;
         }
 
-        // CASO B: Archivo Reporte 40 HIS General
-        // Conservar contraseñas previas existentes en DEMO_DATA / local
-        const prevUsers = (window.DEMO_DATA && window.DEMO_DATA.usuarios) || {};
-        Object.keys(parsedExcelData.usuarios).forEach(dni => {
-          if (prevUsers[dni] && prevUsers[dni].password_hash) {
-            parsedExcelData.usuarios[dni].password_hash = prevUsers[dni].password_hash;
-          }
+        // =============================================================
+        // CASO B: REPORTE 40 HIS (COMPLETO O FUSIÓN PARCIAL POR IPRESS)
+        // =============================================================
+        const isMerge = excelMergeModeSwitch ? excelMergeModeSwitch.checked : false;
+        const syncMode = isMerge ? "MERGE_IPRESS" : "FULL_REPLACE";
+        const MESES_11 = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SET", "OCT", "NOV"];
+
+        setExcelSyncProgress(10, "Sincronizando padrón de usuarios (USUARIOS)...");
+        const usersList = Object.values(parsedExcelData.usuarios || {});
+        if (usersList.length > 0) {
+          await Api.callAppsScript("adminSyncUsers", { adminDni: currentAdmin.dni, users: usersList });
+        }
+
+        // Preparar filas ATD/ATC
+        const atdRows = [];
+        Object.values(parsedExcelData.atd_atc || {}).forEach(item => {
+          Object.entries(item.por_establecimiento || {}).forEach(([estName, estData]) => {
+            const row = [estName, item.dni, item.personal];
+            MESES_11.forEach(mK => {
+              const mObj = estData.meses?.[mK] || {};
+              row.push(Number(mObj.atc) || 0, Number(mObj.atd) || 0);
+            });
+            row.push(Number(estData.total_atc) || 0, Number(estData.total_atd) || 0);
+            atdRows.push(row);
+          });
         });
 
-        if (typeof Api.setDemoOverride === "function") {
-          await Api.setDemoOverride(parsedExcelData);
-        } else {
-          localStorage.setItem("DEMO_DATA_OVERRIDE", JSON.stringify(parsedExcelData));
-        }
-        window.DEMO_DATA = parsedExcelData;
-        Api._demoData = parsedExcelData;
+        setExcelSyncProgress(30, `Subiendo ${atdRows.length} filas de atenciones a DATA_ATD_ATC (${syncMode})...`);
+        await syncChunksToAppsScript(
+          "adminSyncAtdAtc",
+          atdRows,
+          500,
+          () => ({ mode: syncMode }),
+          (idx, total) => setExcelSyncProgress(30 + Math.round((idx / total) * 25), `DATA_ATD_ATC lote ${idx}/${total}...`)
+        );
 
-        // Sincronizar catálogo de usuarios en Google Sheets (Hoja USUARIOS) sin sobreescribir contraseñas
-        let syncMsg = "";
-        try {
-          const syncRes = await Api.callAppsScript("adminSyncUsers", {
-            adminDni: currentAdmin.dni,
-            users: Object.values(parsedExcelData.usuarios)
+        // Preparar filas APP
+        const appRows = [];
+        Object.values(parsedExcelData.app || {}).forEach(item => {
+          Object.entries(item.por_establecimiento || {}).forEach(([estName, estData]) => {
+            const row = [estData.microred || item.microred || "", estName, item.dni, item.personal];
+            MESES_11.forEach(mK => row.push(Number(estData.meses?.[mK]) || 0));
+            row.push(Number(estData.total) || 0);
+            appRows.push(row);
           });
-          if (syncRes && syncRes.success && syncRes.message) {
-            syncMsg = " " + syncRes.message;
-          }
-        } catch (e) {
-          console.warn("No se pudo sincronizar usuarios con Google Sheets:", e);
+        });
+
+        if (appRows.length > 0) {
+          setExcelSyncProgress(58, `Subiendo ${appRows.length} filas a DATA_APP (${syncMode})...`);
+          await syncChunksToAppsScript(
+            "adminSyncApp",
+            appRows,
+            500,
+            () => ({ mode: syncMode }),
+            (idx, total) => setExcelSyncProgress(58 + Math.round((idx / total) * 17), `DATA_APP lote ${idx}/${total}...`)
+          );
         }
 
-        allUsers = Object.values(parsedExcelData.usuarios);
+        // Subir meses diarios seleccionados
+        const selectedDailyMonths = Array.from(document.querySelectorAll(".excel-daily-month-cb:checked")).map(cb => cb.value);
+        if (selectedDailyMonths.length > 0 && parsedExcelData.diarioBlocks) {
+          const diarioRows = [];
+          selectedDailyMonths.forEach(mKey => {
+            const block = parsedExcelData.diarioBlocks[mKey] || {};
+            Object.entries(block).forEach(([dni, dObj]) => {
+              const row = [mKey, dni, dObj.nombre || ""];
+              for (let d = 1; d <= 31; d++) {
+                const dt = (d < 10 ? "0" : "") + d;
+                row.push(Number(dObj.dias?.[dt]?.atc) || 0, Number(dObj.dias?.[dt]?.atd) || 0);
+              }
+              row.push(Number(dObj.total_atc) || 0, Number(dObj.total_atd) || 0);
+              diarioRows.push(row);
+            });
+          });
+          if (diarioRows.length > 0) {
+            setExcelSyncProgress(78, `Subiendo ${diarioRows.length} filas diarias (${selectedDailyMonths.join(", ")})...`);
+            await syncChunksToAppsScript(
+              "adminSyncDiario",
+              diarioRows,
+              400,
+              () => ({ replaceMonths: selectedDailyMonths, mergeByDni: isMerge }),
+              (idx, total) => setExcelSyncProgress(78 + Math.round((idx / total) * 14), `DATA_DIARIO lote ${idx}/${total}...`)
+            );
+          }
+        }
+
+        setExcelSyncProgress(94, "Actualizando resumen de IPRESS en Google Sheets...");
+        await Api.callAppsScript("adminRebuildIpressSummary", { adminDni: currentAdmin.dni }).catch(() => {});
+
+        // Actualizar bundle local (fusionando si es parcial)
+        let finalBundle = baseData;
+        if (!isMerge) {
+          finalBundle = {
+            admin: baseData.admin || { dni: CONFIG.ADMIN_DEFAULT_DNI, nombre: "ADMINISTRADOR DEL SISTEMA", rol: "admin" },
+            usuarios: parsedExcelData.usuarios,
+            atd_atc: parsedExcelData.atd_atc,
+            app: parsedExcelData.app,
+            diario: baseData.diario,
+            acreditaciones: baseData.acreditaciones,
+            comunicado: parsedExcelData.comunicado,
+            generado: new Date().toISOString()
+          };
+        } else {
+          Object.entries(parsedExcelData.usuarios || {}).forEach(([dni, u]) => {
+            if (!finalBundle.usuarios[dni]) finalBundle.usuarios[dni] = u;
+          });
+          Object.entries(parsedExcelData.atd_atc || {}).forEach(([dni, item]) => {
+            if (!finalBundle.atd_atc[dni]) finalBundle.atd_atc[dni] = item;
+            else {
+              Object.assign(finalBundle.atd_atc[dni].por_establecimiento, item.por_establecimiento);
+            }
+          });
+          Object.entries(parsedExcelData.app || {}).forEach(([dni, item]) => {
+            if (!finalBundle.app[dni]) finalBundle.app[dni] = item;
+            else {
+              Object.assign(finalBundle.app[dni].por_establecimiento, item.por_establecimiento);
+            }
+          });
+        }
+
+        if (typeof Api.setDemoOverride === "function") {
+          await Api.setDemoOverride(finalBundle);
+        }
+        window.DEMO_DATA = finalBundle;
+        Api._demoData = finalBundle;
+
+        allUsers = Object.values(finalBundle.usuarios);
         updateKPIs();
         renderUsersTable(allUsers);
         renderAdminAnalytics();
+        setExcelSyncProgress(100, "¡Todo sincronizado en vivo con Google Sheets!");
 
-        showExcelAlert("¡Base de datos actualizada con éxito!" + (syncMsg || " La nueva información ya está activa en todo el sistema para todos los trabajadores."), "success");
+        showExcelAlert(`¡Reporte 40 sincronizado en Google Sheets (${isMerge ? "Fusión Parcial" : "Red Completa"})!`, "success");
         excelPreviewCard.classList.add("d-none");
         if (excelFileInput) excelFileInput.value = "";
       } catch (err) {
-        showExcelAlert("Error al aplicar cambios: " + err.message, "danger");
+        showExcelAlert("Error al sincronizar: " + err.message, "danger");
       } finally {
         btnApplyExcel.disabled = false;
-        btnApplyExcel.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i> Aplicar y Guardar a la Base de Datos';
+        btnApplyExcel.innerHTML = '<i class="bi bi-cloud-check-fill me-1"></i> Aplicar y Sincronizar con Google Sheets';
       }
     });
   }

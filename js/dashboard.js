@@ -97,6 +97,7 @@ async function initDashboard() {
   let userAtdData = null;
   let userAppData = null;
   let userDailyData = null;
+  let userAcrData = null;
   let isDailyModeActive = false;
   let selectedEstab = "ALL"; // Por defecto "ALL" (Consolidado)
   let selectedMonths = []; // Todos desactivados por defecto al cargar según indicación
@@ -205,6 +206,8 @@ async function initDashboard() {
   const kpiATC = document.getElementById("kpiATC");
   const kpiATD = document.getElementById("kpiATD");
   const kpiAPP = document.getElementById("kpiAPP");
+  const kpiACR = document.getElementById("kpiACR");
+  const kpiAcrCol = document.getElementById("kpiAcrCol");
 
   const atdTableBody = document.getElementById("atdTableBody");
   const atdTableHead = document.getElementById("atdTableHead");
@@ -709,6 +712,11 @@ async function initDashboard() {
           detailBadges.push(`<span class="badge bg-info-subtle text-info border border-info-subtle me-1" title="Citas reservadas registradas en SIHCE Admisión">${citas} citas</span>`);
         }
 
+        const acrDayVal = Number(userAcrData?.diario?.[mKey]?.dias?.[dTag]) || 0;
+        if (acrDayVal > 0) {
+          detailBadges.push(`<span class="badge bg-warning-subtle text-warning border border-warning-subtle me-1" title="Acreditaciones SITEDS (indicador independiente)">${acrDayVal} acredit.</span>`);
+        }
+
         let detailLabel = "";
         if (detailBadges.length > 0) {
           detailLabel = detailBadges.join("");
@@ -1186,6 +1194,37 @@ async function initDashboard() {
     animateCounter(kpiATD, totalATD);
     animateCounter(kpiAPP, totalAPP);
 
+    // Indicador Aparte de Acreditaciones (SITEDS)
+    let totalACR = 0;
+    if (userAcrData && !(activeAtd && activeAtd.disabled)) {
+      const acrSrc = (selectedEstab === "ALL" || !userAcrData.por_establecimiento)
+        ? (userAcrData.consolidado || userAcrData)
+        : (userAcrData.por_establecimiento[selectedEstab] || null);
+      if (acrSrc && acrSrc.meses) {
+        selectedMonths.forEach(mK => {
+          totalACR += Number(acrSrc.meses[mK]) || 0;
+        });
+      }
+    }
+    const hasAnyAcr = Boolean(userAcrData && ((userAcrData.consolidado && userAcrData.consolidado.total > 0) || totalACR > 0));
+    if (kpiAcrCol) {
+      kpiAcrCol.classList.toggle("d-none", !hasAnyAcr);
+      document.querySelectorAll(".kpi-main-col").forEach(col => {
+        col.classList.toggle("col-md-4", !hasAnyAcr);
+        col.classList.toggle("col-md-3", hasAnyAcr);
+      });
+    }
+    if (kpiACR) animateCounter(kpiACR, totalACR);
+    const kpiAcrTrend = document.getElementById("kpiAcrTrend");
+    if (kpiAcrTrend) {
+      if (hasAnyAcr && selectedMonths.length > 0 && totalACR > 0) {
+        kpiAcrTrend.innerHTML = `<i class="bi bi-shield-check text-warning"></i> Indicador independiente`;
+        kpiAcrTrend.classList.remove("d-none");
+      } else {
+        kpiAcrTrend.classList.add("d-none");
+      }
+    }
+
     const kpiAtcTrend = document.getElementById("kpiAtcTrend");
     const kpiAtdTrend = document.getElementById("kpiAtdTrend");
     const kpiAppTrend = document.getElementById("kpiAppTrend");
@@ -1218,7 +1257,7 @@ async function initDashboard() {
     const finalSihce = sumPeriodTriajes + sumPeriodCitas;
     updateInsights(activeAtd, totalATC, totalATD, finalHis, finalSihce);
     renderOrUpdateChart(activeAtd);
-    renderOrUpdateCompositionChart(finalHis, finalSihce, totalAPP);
+    renderOrUpdateCompositionChart(finalHis, finalSihce, totalAPP, totalACR);
   }
 
   // Calcular y mostrar tarjetas de Récords Personales del Período
@@ -1298,14 +1337,14 @@ async function initDashboard() {
   let productionChart = null;
   let compositionChart = null;
 
-  function renderOrUpdateCompositionChart(hisVal, sihceVal, appVal) {
+  function renderOrUpdateCompositionChart(hisVal, sihceVal, appVal, acrVal = 0) {
     const canvas = document.getElementById("compositionChart");
     const emptyEl = document.getElementById("compositionEmptyState");
     const badgeEl = document.getElementById("compositionTotalBadge");
     const legendEl = document.getElementById("compositionLegend");
     if (!canvas || typeof Chart === "undefined") return;
 
-    const totalSum = hisVal + sihceVal + appVal;
+    const totalSum = hisVal + sihceVal + appVal + acrVal;
     if (badgeEl) badgeEl.textContent = `${totalSum.toLocaleString()} total`;
 
     if (totalSum <= 0 || selectedMonths.length === 0) {
@@ -1322,7 +1361,8 @@ async function initDashboard() {
     const items = [
       { label: "Atenciones HIS", val: hisVal, color: "#3b82f6" },
       { label: "SIHCE (Triaje/Citas)", val: sihceVal, color: "#10b981" },
-      { label: "Promoción (APP)", val: appVal, color: "#6366f1" }
+      { label: "Promoción (APP)", val: appVal, color: "#6366f1" },
+      { label: "Acreditaciones", val: acrVal, color: "#f59e0b" }
     ].filter(i => i.val > 0);
 
     if (legendEl) {
@@ -1699,6 +1739,8 @@ async function initDashboard() {
     const localDaily = localDailyMatch?.data || null;
     const localAtd = localAtdMatch?.data || null;
     const localApp = localAppMatch?.data || null;
+    const localAcrMatch = Api.findInMapByDni(currentUser.dni, localDemo?.acreditaciones);
+    const localAcr = localAcrMatch?.data || null;
 
     setSyncProgress(
       55,
@@ -1725,6 +1767,7 @@ async function initDashboard() {
       userDailyData = mergeDiarioWithSihce(res.diario, localDaily);
       userAtdData = mergeAtdWithSihce(res.atd_atc, localAtd, userDailyData);
       userAppData = res.app || localApp;
+      userAcrData = res.acreditaciones || localAcr;
 
       // Si tiene establecimiento principal detectado
       if (userAtdData && userAtdData.establecimiento_principal) {
@@ -1771,6 +1814,7 @@ async function initDashboard() {
       userDailyData = localDaily;
       userAtdData = localAtd;
       userAppData = localApp;
+      userAcrData = localAcr;
 
       if (userAtdData && userAtdData.establecimiento_principal) {
         currentUser.establecimiento = userAtdData.establecimiento_principal;
