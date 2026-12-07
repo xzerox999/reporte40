@@ -1006,7 +1006,6 @@ async function initDashboard() {
 
     let sumPeriodTriajes = 0;
     let sumPeriodCitas = 0;
-    let sumPeriodHis = 0;
 
     selectedMonths.forEach(mKey => {
       const mDaily = userDailyData && userDailyData[mKey];
@@ -1015,11 +1014,32 @@ async function initDashboard() {
         sumPeriodCitas += Number(mDaily.total_citas) || 0;
       }
     });
-    const hasAnySihce = (sumPeriodTriajes > 0 || sumPeriodCitas > 0);
+    const hasAnyTri = sumPeriodTriajes > 0;
+    const hasAnyCit = sumPeriodCitas > 0;
+    const hasAnySihce = (hasAnyTri || hasAnyCit);
+
+    // Datos de Acreditaciones (SITEDS) para el ámbito y meses seleccionados
+    let totalACR = 0;
+    const acrMesesMap = {};
+    if (userAcrData && !(activeAtd && activeAtd.disabled)) {
+      const acrSrc = (selectedEstab === "ALL" || !userAcrData.por_establecimiento)
+        ? (userAcrData.consolidado || userAcrData)
+        : (userAcrData.por_establecimiento[selectedEstab] || null);
+      if (acrSrc && acrSrc.meses) {
+        selectedMonths.forEach(mK => {
+          const val = Number(acrSrc.meses[mK]) || 0;
+          acrMesesMap[mK] = val;
+          totalACR += val;
+        });
+      }
+    }
+    const hasAnyAcr = Boolean(userAcrData && ((userAcrData.consolidado && userAcrData.consolidado.total > 0) || totalACR > 0) && !(activeAtd && activeAtd.disabled));
+
+    const extraCols = (hasAnyTri ? 1 : 0) + (hasAnyCit ? 1 : 0) + (hasAnyAcr ? 1 : 0);
 
     // Si el establecimiento seleccionado (o consolidado) está bloqueado por auditoría
     if (activeAtd && activeAtd.disabled) {
-      const colSpan = hasAnySihce ? 6 : 3;
+      const colSpan = 3 + extraCols;
       atdTableBody.innerHTML = `
         <tr>
           <td colspan="${colSpan}" class="text-center text-danger py-4">
@@ -1033,9 +1053,11 @@ async function initDashboard() {
         atdTableFoot.innerHTML = `
           <tr>
             <td>Total Seleccionado</td>
-            ${hasAnySihce ? '<td class="text-center">0</td><td class="text-center">0</td><td class="text-center">0</td>' : ''}
             <td class="text-center">0</td>
             <td class="text-center">0</td>
+            ${hasAnyTri ? '<td class="text-center">0</td>' : ''}
+            ${hasAnyCit ? '<td class="text-center">0</td>' : ''}
+            ${hasAnyAcr ? '<td class="text-center">0</td>' : ''}
           </tr>
         `;
       }
@@ -1051,62 +1073,47 @@ async function initDashboard() {
       animateCounter(kpiATC, 0);
       animateCounter(kpiATD, 0);
       animateCounter(kpiAPP, 0);
+      const triCol = document.getElementById("kpiTriCol");
+      const citCol = document.getElementById("kpiCitCol");
+      if (triCol) triCol.classList.add("d-none");
+      if (citCol) citCol.classList.add("d-none");
+      if (kpiAcrCol) kpiAcrCol.classList.add("d-none");
       updateInsights(activeAtd, 0, 0, 0, 0);
       renderOrUpdateChart(activeAtd);
-      renderOrUpdateCompositionChart(0, 0, 0);
+      renderOrUpdateCompositionChart(0, 0, 0, 0);
       updateDailyView();
       return;
     }
 
-    // 1. Tabla ATD / ATC
+    // 1. Tabla ATD / ATC (Atenciones HIS separadas de Triajes, Citas y Acreditaciones)
     atdTableBody.innerHTML = "";
     if (atdTableHead) {
-      if (hasAnySihce) {
-        atdTableHead.innerHTML = `
-          <tr>
-            <th>Mes</th>
-            <th class="text-center"><span class="badge bg-primary-subtle text-primary border border-primary-subtle">Atenciones HIS</span></th>
-            <th class="text-center"><span class="badge bg-success-subtle text-success border border-success-subtle">Triajes (SIHCE)</span></th>
-            <th class="text-center"><span class="badge bg-info-subtle text-info border border-info-subtle">Citas Adm. (SIHCE)</span></th>
-            <th class="text-center">Total ATC</th>
-            <th class="text-center">Atendidos (ATD)</th>
-          </tr>
-        `;
-      } else {
-        atdTableHead.innerHTML = `
-          <tr>
-            <th>Mes</th>
-            <th class="text-center">Atenciones (ATC)</th>
-            <th class="text-center">Atendidos (ATD)</th>
-          </tr>
-        `;
-      }
+      atdTableHead.innerHTML = `
+        <tr>
+          <th>Mes</th>
+          <th class="text-center"><span class="badge bg-primary-subtle text-primary border border-primary-subtle">Atenciones (ATC)</span></th>
+          <th class="text-center">Atendidos (ATD)</th>
+          ${hasAnyTri ? '<th class="text-center"><span class="badge bg-success-subtle text-success border border-success-subtle">Triajes (SIHCE)</span></th>' : ''}
+          ${hasAnyCit ? '<th class="text-center"><span class="badge bg-info-subtle text-info border border-info-subtle">Citas Adm. (SIHCE)</span></th>' : ''}
+          ${hasAnyAcr ? '<th class="text-center"><span class="badge bg-warning-subtle text-warning border border-warning-subtle">Acreditaciones</span></th>' : ''}
+        </tr>
+      `;
     }
 
     if (selectedMonths.length === 0) {
-      const colSpan = hasAnySihce ? 6 : 3;
+      const colSpan = 3 + extraCols;
       atdTableBody.innerHTML = `<tr><td colspan="${colSpan}" class="text-center text-muted py-3">Selecciona al menos un mes</td></tr>`;
       if (atdTableFoot) {
-        if (hasAnySihce) {
-          atdTableFoot.innerHTML = `
-            <tr>
-              <td>Total Seleccionado</td>
-              <td class="text-center">0</td>
-              <td class="text-center">0</td>
-              <td class="text-center">0</td>
-              <td class="text-center">0</td>
-              <td class="text-center">0</td>
-            </tr>
-          `;
-        } else {
-          atdTableFoot.innerHTML = `
-            <tr>
-              <td>Total Seleccionado</td>
-              <td id="atdTableTotalATC" class="text-center">0</td>
-              <td id="atdTableTotalATD" class="text-center">0</td>
-            </tr>
-          `;
-        }
+        atdTableFoot.innerHTML = `
+          <tr>
+            <td>Total Seleccionado</td>
+            <td id="atdTableTotalATC" class="text-center">0</td>
+            <td id="atdTableTotalATD" class="text-center">0</td>
+            ${hasAnyTri ? '<td class="text-center">0</td>' : ''}
+            ${hasAnyCit ? '<td class="text-center">0</td>' : ''}
+            ${hasAnyAcr ? '<td class="text-center">0</td>' : ''}
+          </tr>
+        `;
       }
     } else {
       selectedMonths.forEach((mKey) => {
@@ -1117,53 +1124,34 @@ async function initDashboard() {
         totalATC += atc;
         totalATD += atd;
 
-        const tr = document.createElement("tr");
-        if (hasAnySihce) {
-          const mDaily = userDailyData && userDailyData[mKey];
-          const mTriajes = mDaily ? (Number(mDaily.total_triajes) || 0) : 0;
-          const mCitas = mDaily ? (Number(mDaily.total_citas) || 0) : 0;
-          const mHis = Math.max(0, atc - mTriajes - mCitas);
-          sumPeriodHis += mHis;
+        const mDaily = userDailyData && userDailyData[mKey];
+        const mTriajes = mDaily ? (Number(mDaily.total_triajes) || 0) : 0;
+        const mCitas = mDaily ? (Number(mDaily.total_citas) || 0) : 0;
+        const mAcr = acrMesesMap[mKey] || 0;
 
-          tr.innerHTML = `
-            <td><strong>${monthObj.label}</strong></td>
-            <td class="text-center fw-semibold text-primary">${mHis > 0 ? mHis.toLocaleString() : '-'}</td>
-            <td class="text-center fw-semibold text-success">${mTriajes > 0 ? mTriajes.toLocaleString() : '-'}</td>
-            <td class="text-center fw-semibold text-info">${mCitas > 0 ? mCitas.toLocaleString() : '-'}</td>
-            <td class="text-center fw-bold text-main">${atc.toLocaleString()}</td>
-            <td class="text-center fw-semibold text-main">${atd.toLocaleString()}</td>
-          `;
-        } else {
-          tr.innerHTML = `
-            <td><strong>${monthObj.label}</strong></td>
-            <td class="text-center fw-semibold text-main">${atc.toLocaleString()}</td>
-            <td class="text-center fw-semibold text-main">${atd.toLocaleString()}</td>
-          `;
-        }
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${monthObj.label}</strong></td>
+          <td class="text-center fw-semibold text-primary">${atc.toLocaleString()}</td>
+          <td class="text-center fw-semibold text-main">${atd.toLocaleString()}</td>
+          ${hasAnyTri ? `<td class="text-center fw-semibold text-success">${mTriajes > 0 ? mTriajes.toLocaleString() : '-'}</td>` : ''}
+          ${hasAnyCit ? `<td class="text-center fw-semibold text-info">${mCitas > 0 ? mCitas.toLocaleString() : '-'}</td>` : ''}
+          ${hasAnyAcr ? `<td class="text-center fw-semibold text-warning">${mAcr > 0 ? mAcr.toLocaleString() : '-'}</td>` : ''}
+        `;
         atdTableBody.appendChild(tr);
       });
 
       if (atdTableFoot) {
-        if (hasAnySihce) {
-          atdTableFoot.innerHTML = `
-            <tr>
-              <td><strong>Total Seleccionado</strong></td>
-              <td class="text-center fw-bold text-primary">${sumPeriodHis.toLocaleString()}</td>
-              <td class="text-center fw-bold text-success">${sumPeriodTriajes.toLocaleString()}</td>
-              <td class="text-center fw-bold text-info">${sumPeriodCitas.toLocaleString()}</td>
-              <td class="text-center fw-bold text-main">${totalATC.toLocaleString()}</td>
-              <td class="text-center fw-bold text-main">${totalATD.toLocaleString()}</td>
-            </tr>
-          `;
-        } else {
-          atdTableFoot.innerHTML = `
-            <tr>
-              <td>Total Seleccionado</td>
-              <td id="atdTableTotalATC" class="text-center">${totalATC.toLocaleString()}</td>
-              <td id="atdTableTotalATD" class="text-center">${totalATD.toLocaleString()}</td>
-            </tr>
-          `;
-        }
+        atdTableFoot.innerHTML = `
+          <tr>
+            <td><strong>Total Seleccionado</strong></td>
+            <td id="atdTableTotalATC" class="text-center fw-bold text-primary">${totalATC.toLocaleString()}</td>
+            <td id="atdTableTotalATD" class="text-center fw-bold text-main">${totalATD.toLocaleString()}</td>
+            ${hasAnyTri ? `<td class="text-center fw-bold text-success">${sumPeriodTriajes.toLocaleString()}</td>` : ''}
+            ${hasAnyCit ? `<td class="text-center fw-bold text-info">${sumPeriodCitas.toLocaleString()}</td>` : ''}
+            ${hasAnyAcr ? `<td class="text-center fw-bold text-warning">${totalACR.toLocaleString()}</td>` : ''}
+          </tr>
+        `;
       }
     }
 
@@ -1194,26 +1182,37 @@ async function initDashboard() {
     animateCounter(kpiATD, totalATD);
     animateCounter(kpiAPP, totalAPP);
 
-    // Indicador Aparte de Acreditaciones (SITEDS)
-    let totalACR = 0;
-    if (userAcrData && !(activeAtd && activeAtd.disabled)) {
-      const acrSrc = (selectedEstab === "ALL" || !userAcrData.por_establecimiento)
-        ? (userAcrData.consolidado || userAcrData)
-        : (userAcrData.por_establecimiento[selectedEstab] || null);
-      if (acrSrc && acrSrc.meses) {
-        selectedMonths.forEach(mK => {
-          totalACR += Number(acrSrc.meses[mK]) || 0;
-        });
+    // Indicadores Independientes: Triajes (SIHCE), Citas Adm. (SIHCE) y Acreditaciones (SITEDS)
+    const kpiTriCol = document.getElementById("kpiTriCol");
+    const kpiTRI = document.getElementById("kpiTRI");
+    const kpiTriTrend = document.getElementById("kpiTriTrend");
+    const kpiCitCol = document.getElementById("kpiCitCol");
+    const kpiCIT = document.getElementById("kpiCIT");
+    const kpiCitTrend = document.getElementById("kpiCitTrend");
+
+    if (kpiTriCol) kpiTriCol.classList.toggle("d-none", !hasAnyTri);
+    if (kpiTRI) animateCounter(kpiTRI, sumPeriodTriajes);
+    if (kpiTriTrend) {
+      if (hasAnyTri && selectedMonths.length > 0) {
+        kpiTriTrend.innerHTML = `<i class="bi bi-heart-pulse text-success"></i> Indicador independiente`;
+        kpiTriTrend.classList.remove("d-none");
+      } else {
+        kpiTriTrend.classList.add("d-none");
       }
     }
-    const hasAnyAcr = Boolean(userAcrData && ((userAcrData.consolidado && userAcrData.consolidado.total > 0) || totalACR > 0));
-    if (kpiAcrCol) {
-      kpiAcrCol.classList.toggle("d-none", !hasAnyAcr);
-      document.querySelectorAll(".kpi-main-col").forEach(col => {
-        col.classList.toggle("col-md-4", !hasAnyAcr);
-        col.classList.toggle("col-md-3", hasAnyAcr);
-      });
+
+    if (kpiCitCol) kpiCitCol.classList.toggle("d-none", !hasAnyCit);
+    if (kpiCIT) animateCounter(kpiCIT, sumPeriodCitas);
+    if (kpiCitTrend) {
+      if (hasAnyCit && selectedMonths.length > 0) {
+        kpiCitTrend.innerHTML = `<i class="bi bi-calendar-check text-info"></i> Indicador independiente`;
+        kpiCitTrend.classList.remove("d-none");
+      } else {
+        kpiCitTrend.classList.add("d-none");
+      }
     }
+
+    if (kpiAcrCol) kpiAcrCol.classList.toggle("d-none", !hasAnyAcr);
     if (kpiACR) animateCounter(kpiACR, totalACR);
     const kpiAcrTrend = document.getElementById("kpiAcrTrend");
     if (kpiAcrTrend) {
@@ -1224,6 +1223,19 @@ async function initDashboard() {
         kpiAcrTrend.classList.add("d-none");
       }
     }
+
+    // Ajustar ancho responsivo según cantidad de tarjetas KPI visibles (3, 4, 5 o 6)
+    const visibleKpiCount = 3 + extraCols;
+    const kpiColCls = visibleKpiCount === 4 ? "col-md-3" : "col-md-4";
+    document.querySelectorAll(".kpi-main-col").forEach(col => {
+      col.classList.remove("col-md-4", "col-md-3");
+      col.classList.add(kpiColCls);
+    });
+    [kpiTriCol, kpiCitCol, kpiAcrCol].forEach(col => {
+      if (!col) return;
+      col.classList.remove("col-md-4", "col-md-3");
+      col.classList.add(kpiColCls);
+    });
 
     const kpiAtcTrend = document.getElementById("kpiAtcTrend");
     const kpiAtdTrend = document.getElementById("kpiAtdTrend");
@@ -1253,11 +1265,10 @@ async function initDashboard() {
     }
 
     // 4. Actualizar Insights (Récords Personales) y ambos gráficos
-    const finalHis = hasAnySihce ? sumPeriodHis : totalATC;
     const finalSihce = sumPeriodTriajes + sumPeriodCitas;
-    updateInsights(activeAtd, totalATC, totalATD, finalHis, finalSihce);
+    updateInsights(activeAtd, totalATC, totalATD, totalATC, finalSihce);
     renderOrUpdateChart(activeAtd);
-    renderOrUpdateCompositionChart(finalHis, finalSihce, totalAPP, totalACR);
+    renderOrUpdateCompositionChart(totalATC, finalSihce, totalAPP, totalACR);
   }
 
   // Calcular y mostrar tarjetas de Récords Personales del Período
@@ -1626,22 +1637,25 @@ async function initDashboard() {
           const mAtd = Number(mDay.atd) || 0;
           const lAtd = Number(lDay.atd) || 0;
 
-          let finalAtc = Math.max(mAtc, lAtc);
-          if (cVal + tVal > 0 && finalAtc < (cVal + tVal)) {
-            finalAtc = mAtc + cVal + tVal;
-          }
+          // Atenciones HIS (atc) se mantiene independiente de citas y triajes
+          const finalCitas = Math.max(Number(mDay.citas) || 0, cVal);
+          const finalTriajes = Math.max(Number(mDay.triajes) || 0, tVal);
+          const lPureAtc = (finalCitas + finalTriajes > 0 && lAtc >= finalCitas + finalTriajes)
+            ? (lAtc - finalCitas - finalTriajes)
+            : lAtc;
+          const finalAtc = mAtc > 0 ? mAtc : lPureAtc;
 
           mMonth.dias[dStr] = {
             atc: finalAtc,
             atd: Math.max(mAtd, lAtd),
-            citas: cVal,
-            triajes: tVal
+            citas: finalCitas,
+            triajes: finalTriajes
           };
           calcAtc += finalAtc;
           calcAtd += Math.max(mAtd, lAtd);
         }
 
-        mMonth.total_atc = Math.max(calcAtc, Number(lMonth.total_atc) || 0);
+        mMonth.total_atc = calcAtc;
         mMonth.total_atd = Math.max(calcAtd, Number(lMonth.total_atd) || 0);
       }
     });
@@ -1668,27 +1682,12 @@ async function initDashboard() {
       });
     }
 
-    // 2. Integración de SIHCE en el establecimiento principal (San Sebastián) y consolidado
+    // 2. Mantener atc puro HIS (sin sumar SIHCE) usando dailyData solo si consolidado no tiene dato HIS
     CONFIG.MESES.forEach(m => {
       const mKey = m.key;
       const dMonthAtc = dailyData?.[mKey]?.total_atc || 0;
-      const lMonthAtc = localAtd?.consolidado?.meses?.[mKey]?.atc || 0;
-      const targetAtc = Math.max(dMonthAtc, lMonthAtc);
-
-      if (merged.consolidado?.meses?.[mKey]) {
-        const curAtc = Number(merged.consolidado.meses[mKey].atc) || 0;
-        if (targetAtc > curAtc) {
-          merged.consolidado.meses[mKey].atc = targetAtc;
-        }
-      }
-
-      // Asegurar que San Sebastián tenga el total con SIHCE
-      const pEst = merged.establecimiento_principal || "SAN SEBASTIAN";
-      if (merged.por_establecimiento && merged.por_establecimiento[pEst] && merged.por_establecimiento[pEst].meses?.[mKey]) {
-        const sanSebAtc = Number(merged.por_establecimiento[pEst].meses[mKey].atc) || 0;
-        if (targetAtc > sanSebAtc) {
-          merged.por_establecimiento[pEst].meses[mKey].atc = targetAtc;
-        }
+      if (merged.consolidado?.meses?.[mKey] && Number(merged.consolidado.meses[mKey].atc) === 0 && dMonthAtc > 0) {
+        merged.consolidado.meses[mKey].atc = dMonthAtc;
       }
     });
 
@@ -1973,7 +1972,8 @@ async function initDashboard() {
         selectedEstab,
         userDailyData,
         isDailySingleMonth,
-        selectedYear
+        selectedYear,
+        { acreditacionesData: userAcrData }
       );
       ok = true;
     } catch (err) {
@@ -2054,7 +2054,7 @@ async function initDashboard() {
           userDailyData,
           isDailySingleMonth,
           selectedYear,
-          { previewOnly: true }
+          { previewOnly: true, acreditacionesData: userAcrData }
         );
 
         if (result && result.blobUrl && pdfPreviewFrame && pdfPreviewModalEl) {

@@ -2879,3 +2879,54 @@ mark.r40-mark {
   transform: translateX(-100%);
   animation: r40Skeleton 1.2s infinite;
 }
+
+/* ============================================================
+   Theme-aware Scrollbars (Light & Dark Mode)
+   ============================================================ */
+:root {
+  color-scheme: light;
+  --sb-track: #f1f5f9;
+  --sb-thumb: #cbd5e1;
+  --sb-thumb-hover: #94a3b8;
+  --sb-corner: #f1f5f9;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --sb-track: #0b1220;
+  --sb-thumb: #26354d;
+  --sb-thumb-hover: #3b5275;
+  --sb-corner: #0b1220;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--sb-track);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--sb-thumb);
+  border-radius: 999px;
+  border: 2px solid var(--sb-track);
+  transition: background-color 0.2s ease;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--sb-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: var(--sb-corner);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb) var(--sb-track);
+  }
+}

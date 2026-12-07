@@ -183,11 +183,22 @@
             <tr style="background-color: rgba(37, 99, 235, 0.08);">
               <td>
                 <div class="fw-bold text-primary">TOTAL ATENCIONES (ATC)</div>
-                <div class="text-muted" style="font-size: 0.72rem;">Consolidado de Atenciones Asistenciales (HIS + SIHCE)</div>
+                <div class="text-muted" style="font-size: 0.72rem;">Atenciones asistenciales registradas (HIS)</div>
               </td>
               <td class="text-center fw-bold fs-5 text-primary" id="valATC">0</td>
               <td class="text-center text-muted small">
                 <button type="button" class="val-check-btn" aria-pressed="false"><span class="fw-bold text-primary">Coincide</span> <span class="val-check-box border-primary"></span></button>
+              </td>
+            </tr>
+            <tr id="rowAcreditaciones" style="display: none;">
+              <td>
+                <div class="fw-semibold text-main">Acreditaciones</div>
+                <span class="badge badge-source bg-warning-subtle text-warning border border-warning-subtle">SITEDS Oficial</span>
+                <div class="text-muted" style="font-size: 0.72rem;">Acreditaciones de asegurados (Indicador independiente)</div>
+              </td>
+              <td class="text-center fw-bold fs-6 text-warning" id="valAcr">0</td>
+              <td class="text-center text-muted small">
+                <button type="button" class="val-check-btn" aria-pressed="false"><span>Coincide</span> <span class="val-check-box"></span></button>
               </td>
             </tr>
             <tr>
@@ -289,6 +300,7 @@
       const his = Number(urlParams.get("his")) || 0;
       const tri = Number(urlParams.get("tri")) || 0;
       const cit = Number(urlParams.get("cit")) || 0;
+      const acr = Number(urlParams.get("acr")) || 0;
       const isDaily = urlParams.get("d") === "1";
       const colegio = urlParams.get("col") || "";
       const microred = urlParams.get("mr") || "";
@@ -350,6 +362,15 @@
       document.getElementById("valHis").textContent = hisCalc.toLocaleString();
       document.getElementById("valTri").textContent = tri.toLocaleString();
       document.getElementById("valCit").textContent = cit.toLocaleString();
+      const valAcrEl = document.getElementById("valAcr");
+      if (valAcrEl) valAcrEl.textContent = acr.toLocaleString();
+
+      const rowTri = document.getElementById("rowTriajes");
+      const rowCit = document.getElementById("rowCitas");
+      const rowAcr = document.getElementById("rowAcreditaciones");
+      if (rowTri) rowTri.style.display = tri > 0 ? "" : "none";
+      if (rowCit) rowCit.style.display = cit > 0 ? "" : "none";
+      if (rowAcr) rowAcr.style.display = acr > 0 ? "" : "none";
 
       // Producción total consolidada
       const totalGeneral = atc + app;
@@ -383,29 +404,23 @@
             const isCons = !estabFinal || estabFinal.toUpperCase().includes("CONSOLIDADO");
             const atdSrc = isCons ? (res.atd_atc.consolidado || res.atd_atc) : (res.atd_atc.por_establecimiento?.[estabFinal] || res.atd_atc.consolidado || res.atd_atc);
             const appSrc = isCons ? (res.app?.consolidado || res.app) : (res.app?.por_establecimiento?.[estabFinal] || res.app?.consolidado || res.app);
+            const acrSrc = isCons ? (res.acreditaciones?.consolidado || res.acreditaciones) : (res.acreditaciones?.por_establecimiento?.[estabFinal] || res.acreditaciones?.consolidado || res.acreditaciones);
 
-            let dbAtc = 0, dbAtd = 0, dbApp = 0;
+            let dbAtc = 0, dbAtd = 0, dbApp = 0, dbAcr = 0;
             monthsArr.forEach(mK => {
               dbAtc += Number(atdSrc?.meses?.[mK]?.atc) || 0;
               dbAtd += Number(atdSrc?.meses?.[mK]?.atd) || 0;
               dbApp += Number(appSrc?.meses?.[mK]) || 0;
+              dbAcr += Number(acrSrc?.meses?.[mK]) || 0;
             });
 
-            // Permitir margen si el diario local incluyó citas/triajes SIHCE cuando Google Sheets no tenía diario
-            if (res.diario) {
-              let diarioAtc = 0;
-              monthsArr.forEach(mK => {
-                diarioAtc += Number(res.diario?.[mK]?.total_atc) || 0;
-              });
-              if (diarioAtc > dbAtc && isCons) dbAtc = diarioAtc;
-            }
-
-            const matchesExact = (dbAtc === atc && dbAtd === atd && dbApp === app);
+            const matchesExact = (dbAtc === atc && dbAtd === atd && dbApp === app && dbAcr === acr);
             if (matchesExact) {
               padronEl.innerHTML = `<i class="bi bi-patch-check-fill me-1"></i> ${res._isLocalFallback ? "Cotejado con Padrón Local" : "Auténtico • Cotejado en Vivo con Google Sheets"}`;
               padronEl.className = "badge bg-success-subtle text-success border border-success-subtle small";
             } else {
-              padronEl.innerHTML = `<i class="bi bi-exclamation-octagon-fill me-1"></i> Discrepancia detectada (Base Oficial: ${dbAtc} ATC, ${dbAtd} ATD, ${dbApp} APP)`;
+              const acrInfo = (dbAcr > 0 || acr > 0) ? `, ${dbAcr} Acr` : "";
+              padronEl.innerHTML = `<i class="bi bi-exclamation-octagon-fill me-1"></i> Discrepancia detectada (Base Oficial: ${dbAtc} ATC, ${dbAtd} ATD, ${dbApp} APP${acrInfo})`;
               padronEl.className = "badge bg-danger-subtle text-danger border border-danger-subtle small";
               const sealEl = document.getElementById("valSealContainer");
               const bannerBox = document.getElementById("valBannerBox");

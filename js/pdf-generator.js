@@ -21,6 +21,7 @@ const PdfGenerator = {
    */
   async generate(user, selectedMonths, atdData, appData, fullAtdData = null, selectedEstab = "ALL", dailyData = null, includeDaily = false, targetYear = null, options = {}) {
     const previewOnly = Boolean(options && options.previewOnly);
+    const acrData = (options && options.acreditacionesData) || null;
     if (!window.jspdf || !window.jspdf.jsPDF) {
       alert("Error: La librería jsPDF no está cargada.");
       return;
@@ -114,7 +115,8 @@ const PdfGenerator = {
         primaryColor,
         secondaryColor,
         accentColor,
-        previewOnly
+        previewOnly,
+        acrData
       });
     }
 
@@ -235,11 +237,11 @@ const PdfGenerator = {
     doc.text("1. PRODUCCIÓN DE ATENCIONES Y ATENDIDOS (ATD / ATC)", 14, currentY);
     currentY += 3;
 
-    // Detectar si el usuario tiene producción de SIHCE (Triajes o Citas) en el período seleccionado
-    let hasAnySihceInPeriod = false;
+    // Detectar si el usuario tiene producción de SIHCE (Triajes o Citas) o Acreditaciones en el período seleccionado
     let sumPeriodTriajes = 0;
     let sumPeriodCitas = 0;
-    let sumPeriodHis = 0;
+    let sumPeriodAcr = 0;
+    const acrMesesMap = {};
 
     selectedMonths.forEach(mKey => {
       const mDaily = dailyData && dailyData[mKey];
@@ -248,7 +250,21 @@ const PdfGenerator = {
         sumPeriodCitas += Number(mDaily.total_citas) || 0;
       }
     });
-    hasAnySihceInPeriod = (sumPeriodTriajes > 0 || sumPeriodCitas > 0);
+    if (acrData) {
+      const acrSrc = (isConsolidated || !acrData.por_establecimiento)
+        ? (acrData.consolidado || acrData)
+        : (acrData.por_establecimiento[selectedEstab] || null);
+      if (acrSrc && acrSrc.meses) {
+        selectedMonths.forEach(mK => {
+          const val = Number(acrSrc.meses[mK]) || 0;
+          acrMesesMap[mK] = val;
+          sumPeriodAcr += val;
+        });
+      }
+    }
+    const hasAnyTri = sumPeriodTriajes > 0;
+    const hasAnyCit = sumPeriodCitas > 0;
+    const hasAnyAcr = sumPeriodAcr > 0;
 
     const atdBody = [];
     let sumATC = 0;
@@ -262,39 +278,30 @@ const PdfGenerator = {
       sumATC += atc;
       sumATD += atd;
 
-      if (hasAnySihceInPeriod) {
-        const mDaily = dailyData && dailyData[mKey];
-        const mTriajes = mDaily ? (Number(mDaily.total_triajes) || 0) : 0;
-        const mCitas = mDaily ? (Number(mDaily.total_citas) || 0) : 0;
-        const mHis = Math.max(0, atc - mTriajes - mCitas);
-        sumPeriodHis += mHis;
+      const mDaily = dailyData && dailyData[mKey];
+      const mTriajes = mDaily ? (Number(mDaily.total_triajes) || 0) : 0;
+      const mCitas = mDaily ? (Number(mDaily.total_citas) || 0) : 0;
+      const mAcr = acrMesesMap[mKey] || 0;
 
-        atdBody.push([
-          monthObj.label.toUpperCase(),
-          mHis > 0 ? mHis.toLocaleString() : "-",
-          mTriajes > 0 ? mTriajes.toLocaleString() : "-",
-          mCitas > 0 ? mCitas.toLocaleString() : "-",
-          atc.toLocaleString(),
-          atd.toLocaleString()
-        ]);
-      } else {
-        atdBody.push([monthObj.label.toUpperCase(), atc.toLocaleString(), atd.toLocaleString()]);
-      }
+      const row = [monthObj.label.toUpperCase(), atc.toLocaleString(), atd.toLocaleString()];
+      if (hasAnyTri) row.push(mTriajes > 0 ? mTriajes.toLocaleString() : "-");
+      if (hasAnyCit) row.push(mCitas > 0 ? mCitas.toLocaleString() : "-");
+      if (hasAnyAcr) row.push(mAcr > 0 ? mAcr.toLocaleString() : "-");
+      atdBody.push(row);
     });
 
-    if (hasAnySihceInPeriod) {
+    const multiHead = ["MES", "ATENCIONES (ATC)", "ATENDIDOS (ATD)"];
+    const multiFoot = ["TOTAL SELECCIONADO", sumATC.toLocaleString(), sumATD.toLocaleString()];
+    if (hasAnyTri) { multiHead.push("TRIAJES (SIHCE)"); multiFoot.push(sumPeriodTriajes.toLocaleString()); }
+    if (hasAnyCit) { multiHead.push("CITAS ADM. (SIHCE)"); multiFoot.push(sumPeriodCitas.toLocaleString()); }
+    if (hasAnyAcr) { multiHead.push("ACREDITACIONES"); multiFoot.push(sumPeriodAcr.toLocaleString()); }
+
+    if (hasAnyTri || hasAnyCit || hasAnyAcr) {
       doc.autoTable({
         startY: currentY,
-        head: [["MES", "ATENCIONES HIS", "TRIAJES (SIHCE)", "CITAS ADM. (SIHCE)", "TOTAL ATC", "ATENDIDOS (ATD)"]],
+        head: [multiHead],
         body: atdBody,
-        foot: [[
-          "TOTAL SELECCIONADO",
-          sumPeriodHis.toLocaleString(),
-          sumPeriodTriajes.toLocaleString(),
-          sumPeriodCitas.toLocaleString(),
-          sumATC.toLocaleString(),
-          sumATD.toLocaleString()
-        ]],
+        foot: [multiFoot],
         theme: "grid",
         headStyles: {
           fillColor: primaryColor,
@@ -316,12 +323,7 @@ const PdfGenerator = {
           halign: "center"
         },
         columnStyles: {
-          0: { halign: "left", fontStyle: "bold", cellWidth: 42 },
-          1: { halign: "center", cellWidth: 28 },
-          2: { halign: "center", cellWidth: 28 },
-          3: { halign: "center", cellWidth: 28 },
-          4: { halign: "center", fontStyle: "bold", cellWidth: 28 },
-          5: { halign: "center", cellWidth: 28 }
+          0: { halign: "left", fontStyle: "bold", cellWidth: 40 }
         },
         margin: { left: 14, right: 14 }
       });
@@ -792,7 +794,7 @@ const PdfGenerator = {
         if (appData && appData.meses) {
           selectedMonths.forEach(mK => { sumMultiAPP += Number(appData.meses[mK]) || 0; });
         }
-        const qrUrl = `${verifyBase}?dni=${user.dni}&p=${encodeURIComponent(user.nombre || "")}&e=${encodeURIComponent(estabParam)}&m=${selectedMonths.join(",")}&atc=${sumATC}&atd=${sumATD}&app=${sumMultiAPP}&his=${sumPeriodHis}&tri=${sumPeriodTriajes}&cit=${sumPeriodCitas}&y=${reportYear}&d=${includeDaily ? 1 : 0}&col=${encodeURIComponent(user.colegio || "")}&mr=${encodeURIComponent(user.microred || "")}`;
+        const qrUrl = `${verifyBase}?dni=${user.dni}&p=${encodeURIComponent(user.nombre || "")}&e=${encodeURIComponent(estabParam)}&m=${selectedMonths.join(",")}&atc=${sumATC}&atd=${sumATD}&app=${sumMultiAPP}&his=${sumATC}&tri=${sumPeriodTriajes}&cit=${sumPeriodCitas}&acr=${sumPeriodAcr}&y=${reportYear}&d=${includeDaily ? 1 : 0}&col=${encodeURIComponent(user.colegio || "")}&mr=${encodeURIComponent(user.microred || "")}`;
 
         const qr = qrcode(0, "M");
         qr.addData(qrUrl);
@@ -866,7 +868,8 @@ const PdfGenerator = {
     primaryColor,
     secondaryColor,
     accentColor,
-    previewOnly = false
+    previewOnly = false,
+    acrData = null
   }) {
     const monthObj = CONFIG.MESES.find((m) => m.key === mKey) || { label: mKey };
     const monthName = monthObj.label.toUpperCase();
@@ -880,8 +883,21 @@ const PdfGenerator = {
     const mDaily = dailyData && dailyData[mKey];
     const sumPeriodTriajes = mDaily ? (Number(mDaily.total_triajes) || 0) : 0;
     const sumPeriodCitas = mDaily ? (Number(mDaily.total_citas) || 0) : 0;
-    const sumPeriodHis = Math.max(0, sumATC - sumPeriodTriajes - sumPeriodCitas);
-    const hasSihce = (sumPeriodTriajes > 0 || sumPeriodCitas > 0);
+    const sumPeriodHis = sumATC;
+    const hasTri = sumPeriodTriajes > 0;
+    const hasCit = sumPeriodCitas > 0;
+    const hasSihce = (hasTri || hasCit);
+
+    let sumPeriodAcr = 0;
+    if (acrData) {
+      const acrSrc = (isConsolidated || !acrData.por_establecimiento)
+        ? (acrData.consolidado || acrData)
+        : (acrData.por_establecimiento[selectedEstab] || null);
+      if (acrSrc && acrSrc.meses) {
+        sumPeriodAcr = Number(acrSrc.meses[mKey]) || 0;
+      }
+    }
+    const hasAcr = sumPeriodAcr > 0;
 
     // 1. ENCABEZADO INSTITUCIONAL COMPACTO
     let currentY = 10;
@@ -1020,22 +1036,16 @@ const PdfGenerator = {
       if (isSihceEstab) {
         estCit = sumPeriodCitas;
         estTri = sumPeriodTriajes;
-        // Si rawAtc ya contiene SIHCE incorporado (ej. 468 = 375 HIS + 93 Citas):
-        if (rawAtc >= sumPeriodHis + estCit + estTri) {
-          estHis = rawAtc - estCit - estTri;
-          finalAtc = rawAtc;
-        } else {
-          // Si rawAtc contiene únicamente la producción de consultorio HIS original (ej. 375):
-          estHis = Math.max(rawAtc, sumPeriodHis);
-          finalAtc = estHis + estCit + estTri;
-        }
       } else {
-        // En cualquier otra IPRESS (ej. Rondocán), toda la producción registrada es 100% asistencial HIS
-        estHis = rawAtc;
         estCit = 0;
         estTri = 0;
-        finalAtc = rawAtc;
       }
+      estHis = rawAtc;
+      finalAtc = rawAtc;
+
+      const estAcr = (acrData && acrData.por_establecimiento && acrData.por_establecimiento[estName] && acrData.por_establecimiento[estName].meses)
+        ? (Number(acrData.por_establecimiento[estName].meses[mKey]) || 0)
+        : 0;
 
       return {
         estab: estName,
@@ -1044,7 +1054,8 @@ const PdfGenerator = {
         app: estApp,
         his: estHis,
         tri: estTri,
-        cit: estCit
+        cit: estCit,
+        acr: estAcr
       };
     });
 
@@ -1059,73 +1070,40 @@ const PdfGenerator = {
     let summaryBody = [];
     let summaryFoot = null;
 
-    if (hasSihce) {
-      summaryHead = [["ÁMBITO / ESTABLECIMIENTO", "ATENCIONES HIS", "TRIAJES (SIHCE)", "CITAS ADM. (SIHCE)", "TOTAL ATC", "ATENDIDOS (ATD)", "ACTIVIDADES APP", "TOTAL PROD."]];
-      if (activeEstabsInPeriod.length > 1) {
-        estabDetails.forEach(ed => {
-          const estProd = ed.atc + ed.app;
-          summaryBody.push([
-            ed.estab,
-            ed.his > 0 ? ed.his.toLocaleString() : "-",
-            ed.tri > 0 ? ed.tri.toLocaleString() : "-",
-            ed.cit > 0 ? ed.cit.toLocaleString() : "-",
-            ed.atc > 0 ? ed.atc.toLocaleString() : "-",
-            ed.atd > 0 ? ed.atd.toLocaleString() : "-",
-            ed.app > 0 ? ed.app.toLocaleString() : "-",
-            estProd > 0 ? estProd.toLocaleString() : "-"
-          ]);
-        });
-        summaryFoot = [[
-          `TOTAL CONSOLIDADO (${monthName})`,
-          sumPeriodHis.toLocaleString(),
-          sumPeriodTriajes > 0 ? sumPeriodTriajes.toLocaleString() : "0",
-          sumPeriodCitas > 0 ? sumPeriodCitas.toLocaleString() : "0",
-          sumATC.toLocaleString(),
-          sumATD.toLocaleString(),
-          sumAPP > 0 ? sumAPP.toLocaleString() : "-",
-          (sumATC + sumAPP).toLocaleString()
-        ]];
-      } else {
-        summaryBody = [[
-          estabDisplay,
-          sumPeriodHis.toLocaleString(),
-          sumPeriodTriajes > 0 ? sumPeriodTriajes.toLocaleString() : "-",
-          sumPeriodCitas > 0 ? sumPeriodCitas.toLocaleString() : "-",
-          sumATC.toLocaleString(),
-          sumATD.toLocaleString(),
-          sumAPP > 0 ? sumAPP.toLocaleString() : "-",
-          (sumATC + sumAPP).toLocaleString()
-        ]];
-      }
+    const sHead = ["ÁMBITO / ESTABLECIMIENTO", "ATENCIONES (ATC)", "ATENDIDOS (ATD)"];
+    if (hasTri) sHead.push("TRIAJES (SIHCE)");
+    if (hasCit) sHead.push("CITAS ADM. (SIHCE)");
+    if (hasAcr) sHead.push("ACREDITACIONES");
+    sHead.push("ACTIVIDADES APP", "TOTAL PROD.");
+    summaryHead = [sHead];
+
+    if (activeEstabsInPeriod.length > 1) {
+      estabDetails.forEach(ed => {
+        const estProd = ed.atc + ed.app;
+        const row = [
+          ed.estab,
+          ed.atc > 0 ? ed.atc.toLocaleString() : "-",
+          ed.atd > 0 ? ed.atd.toLocaleString() : "-"
+        ];
+        if (hasTri) row.push(ed.tri > 0 ? ed.tri.toLocaleString() : "-");
+        if (hasCit) row.push(ed.cit > 0 ? ed.cit.toLocaleString() : "-");
+        if (hasAcr) row.push(ed.acr > 0 ? ed.acr.toLocaleString() : "-");
+        row.push(ed.app > 0 ? ed.app.toLocaleString() : "-", estProd > 0 ? estProd.toLocaleString() : "-");
+        summaryBody.push(row);
+      });
+      const footRow = [`TOTAL CONSOLIDADO (${monthName})`, sumATC.toLocaleString(), sumATD.toLocaleString()];
+      if (hasTri) footRow.push(sumPeriodTriajes.toLocaleString());
+      if (hasCit) footRow.push(sumPeriodCitas.toLocaleString());
+      if (hasAcr) footRow.push(sumPeriodAcr.toLocaleString());
+      footRow.push(sumAPP > 0 ? sumAPP.toLocaleString() : "-", (sumATC + sumAPP).toLocaleString());
+      summaryFoot = [footRow];
     } else {
-      summaryHead = [["ÁMBITO / ESTABLECIMIENTO", "ATENCIONES (ATC)", "ATENDIDOS (ATD)", "ACTIVIDADES (APP)", "TOTAL PRODUCCIÓN GENERAL"]];
-      if (activeEstabsInPeriod.length > 1) {
-        estabDetails.forEach(ed => {
-          const estProd = ed.atc + ed.app;
-          summaryBody.push([
-            ed.estab,
-            ed.atc > 0 ? ed.atc.toLocaleString() : "-",
-            ed.atd > 0 ? ed.atd.toLocaleString() : "-",
-            ed.app > 0 ? ed.app.toLocaleString() : "-",
-            estProd > 0 ? estProd.toLocaleString() : "-"
-          ]);
-        });
-        summaryFoot = [[
-          `TOTAL CONSOLIDADO (${monthName})`,
-          sumATC.toLocaleString(),
-          sumATD.toLocaleString(),
-          sumAPP > 0 ? sumAPP.toLocaleString() : "-",
-          (sumATC + sumAPP).toLocaleString()
-        ]];
-      } else {
-        summaryBody = [[
-          estabDisplay,
-          sumATC.toLocaleString(),
-          sumATD.toLocaleString(),
-          sumAPP > 0 ? sumAPP.toLocaleString() : "-",
-          (sumATC + sumAPP).toLocaleString()
-        ]];
-      }
+      const singleRow = [estabDisplay, sumATC.toLocaleString(), sumATD.toLocaleString()];
+      if (hasTri) singleRow.push(sumPeriodTriajes > 0 ? sumPeriodTriajes.toLocaleString() : "-");
+      if (hasCit) singleRow.push(sumPeriodCitas > 0 ? sumPeriodCitas.toLocaleString() : "-");
+      if (hasAcr) singleRow.push(sumPeriodAcr > 0 ? sumPeriodAcr.toLocaleString() : "-");
+      singleRow.push(sumAPP > 0 ? sumAPP.toLocaleString() : "-", (sumATC + sumAPP).toLocaleString());
+      summaryBody = [singleRow];
     }
 
     doc.autoTable({
@@ -1185,13 +1163,14 @@ const PdfGenerator = {
           const leftAtd = Number(leftInfo.atd) || 0;
           const leftTri = Number(leftInfo.triajes) || 0;
           const leftCit = Number(leftInfo.citas) || 0;
-          const leftHisAtc = Math.max(0, leftAtc - leftTri - leftCit);
+          const leftHisAtc = leftAtc;
+          const leftRowTot = leftHisAtc + leftTri + leftCit;
 
           sumHisAtcQ1 += leftHisAtc;
           sumHisAtdQ1 += leftAtd;
           sumTriQ1 += leftTri;
           sumCitQ1 += leftCit;
-          sumAtcQ1 += leftAtc;
+          sumAtcQ1 += leftHisAtc;
 
           const dRightNum = d + 16;
           let dRightStr = "—";
@@ -1205,19 +1184,20 @@ const PdfGenerator = {
             const rightAtd = Number(rightInfo.atd) || 0;
             const rightTri = Number(rightInfo.triajes) || 0;
             const rightCit = Number(rightInfo.citas) || 0;
-            const rightHisAtc = Math.max(0, rightAtc - rightTri - rightCit);
+            const rightHisAtc = rightAtc;
+            const rightRowTot = rightHisAtc + rightTri + rightCit;
 
             sumHisAtcQ2 += rightHisAtc;
             sumHisAtdQ2 += rightAtd;
             sumTriQ2 += rightTri;
             sumCitQ2 += rightCit;
-            sumAtcQ2 += rightAtc;
+            sumAtcQ2 += rightHisAtc;
 
             rightHisAtcStr = rightHisAtc > 0 ? rightHisAtc.toLocaleString() : "-";
             rightHisAtdStr = rightAtd > 0 ? rightAtd.toLocaleString() : "-";
             rightTriStr = rightTri > 0 ? rightTri.toLocaleString() : "-";
             rightCitStr = rightCit > 0 ? rightCit.toLocaleString() : "-";
-            rightAtcStr = rightAtc > 0 ? rightAtc.toLocaleString() : "-";
+            rightAtcStr = rightRowTot > 0 ? rightRowTot.toLocaleString() : "-";
           }
 
           dailyBody.push([
@@ -1226,7 +1206,7 @@ const PdfGenerator = {
             leftAtd > 0 ? leftAtd.toLocaleString() : "-",
             leftTri > 0 ? leftTri.toLocaleString() : "-",
             leftCit > 0 ? leftCit.toLocaleString() : "-",
-            leftAtc > 0 ? leftAtc.toLocaleString() : "-",
+            leftRowTot > 0 ? leftRowTot.toLocaleString() : "-",
             dRightStr,
             rightHisAtcStr,
             rightHisAtdStr,
@@ -1269,17 +1249,17 @@ const PdfGenerator = {
               sumHisAtdQ1 > 0 ? sumHisAtdQ1.toLocaleString() : "-",
               sumTriQ1 > 0 ? sumTriQ1.toLocaleString() : "-",
               sumCitQ1 > 0 ? sumCitQ1.toLocaleString() : "-",
-              sumAtcQ1.toLocaleString(),
+              (sumHisAtcQ1 + sumTriQ1 + sumCitQ1).toLocaleString(),
               "SUBTOTAL",
               sumHisAtcQ2 > 0 ? sumHisAtcQ2.toLocaleString() : "-",
               sumHisAtdQ2 > 0 ? sumHisAtdQ2.toLocaleString() : "-",
               sumTriQ2 > 0 ? sumTriQ2.toLocaleString() : "-",
               sumCitQ2 > 0 ? sumCitQ2.toLocaleString() : "-",
-              sumAtcQ2.toLocaleString()
+              (sumHisAtcQ2 + sumTriQ2 + sumCitQ2).toLocaleString()
             ],
             [
               {
-                content: `CONSOLIDADO DEL MES (${monthName}):  HIS: ${(sumHisAtcQ1 + sumHisAtcQ2).toLocaleString()} ATC / ${(sumHisAtdQ1 + sumHisAtdQ2).toLocaleString()} ATD   |   TRIAJES: ${(sumTriQ1 + sumTriQ2).toLocaleString()}   |   CITAS ADMISIÓN: ${(sumCitQ1 + sumCitQ2).toLocaleString()}   |   TOTAL ATC: ${(sumAtcQ1 + sumAtcQ2).toLocaleString()}`,
+                content: `CONSOLIDADO DEL MES (${monthName}):  HIS: ${(sumHisAtcQ1 + sumHisAtcQ2).toLocaleString()} ATC / ${(sumHisAtdQ1 + sumHisAtdQ2).toLocaleString()} ATD   |   TRIAJES: ${(sumTriQ1 + sumTriQ2).toLocaleString()}   |   CITAS ADMISIÓN: ${(sumCitQ1 + sumCitQ2).toLocaleString()}${hasAcr ? `   |   ACREDITACIONES: ${sumPeriodAcr.toLocaleString()}` : ""}`,
                 colSpan: 12,
                 styles: { halign: "center", fontStyle: "bold", fillColor: [241, 245, 249], textColor: [15, 23, 42], fontSize: 6.8 }
               }
@@ -1457,7 +1437,7 @@ const PdfGenerator = {
       if (typeof qrcode === "function") {
         const verifyBase = window.location.href.replace(/[^/]*$/, "") + "validar.html";
         const estabParam = isConsolidated ? (activeEstabsInPeriod.length > 1 ? "Consolidado Red Cusco Sur" : estabDisplay) : selectedEstab;
-        let qrUrl = `${verifyBase}?dni=${user.dni}&p=${encodeURIComponent(user.nombre || "")}&e=${encodeURIComponent(estabParam)}&m=${mKey}&atc=${sumATC}&atd=${sumATD}&app=${sumAPP}&his=${sumPeriodHis}&tri=${sumPeriodTriajes}&cit=${sumPeriodCitas}&y=${reportYear}&d=${includeDaily ? 1 : 0}&col=${encodeURIComponent(user.colegio || "")}&mr=${encodeURIComponent(user.microred || "")}`;
+        let qrUrl = `${verifyBase}?dni=${user.dni}&p=${encodeURIComponent(user.nombre || "")}&e=${encodeURIComponent(estabParam)}&m=${mKey}&atc=${sumATC}&atd=${sumATD}&app=${sumAPP}&his=${sumATC}&tri=${sumPeriodTriajes}&cit=${sumPeriodCitas}&acr=${sumPeriodAcr}&y=${reportYear}&d=${includeDaily ? 1 : 0}&col=${encodeURIComponent(user.colegio || "")}&mr=${encodeURIComponent(user.microred || "")}`;
         if (includeDaily) {
           qrUrl += `&q1=${sumAtcQ1}&q2=${sumAtcQ2}`;
         }
