@@ -290,44 +290,66 @@ const PdfGenerator = {
       atdBody.push(row);
     });
 
-    const multiHead = ["MES", "ATENCIONES (ATC)", "ATENDIDOS (ATD)"];
-    const multiFoot = ["TOTAL SELECCIONADO", sumATC.toLocaleString(), sumATD.toLocaleString()];
-    if (hasAnyTri) { multiHead.push("TRIAJES (SIHCE)"); multiFoot.push(sumPeriodTriajes.toLocaleString()); }
-    if (hasAnyCit) { multiHead.push("CITAS ADM. (SIHCE)"); multiFoot.push(sumPeriodCitas.toLocaleString()); }
-    if (hasAnyAcr) { multiHead.push("ACREDITACIONES"); multiFoot.push(sumPeriodAcr.toLocaleString()); }
+    const multiHead = ["MES", "ATENCIONES (ATC)", "ATENDIDOS (ATD)", "TRIAJES (SIHCE)", "CITAS ADM. (SIHCE)", "ACREDITACIONES"];
+    const multiFoot = [
+      "TOTAL SELECCIONADO",
+      sumATC.toLocaleString(),
+      sumATD.toLocaleString(),
+      sumPeriodTriajes.toLocaleString(),
+      sumPeriodCitas.toLocaleString(),
+      sumPeriodAcr.toLocaleString()
+    ];
 
-    if (hasAnyTri || hasAnyCit || hasAnyAcr) {
-      doc.autoTable({
-        startY: currentY,
-        head: [multiHead],
-        body: atdBody,
-        foot: [multiFoot],
-        theme: "grid",
-        headStyles: {
-          fillColor: primaryColor,
-          textColor: [255, 255, 255],
-          fontSize: 7.5,
-          fontStyle: "bold",
-          halign: "center"
-        },
-        footStyles: {
-          fillColor: [226, 232, 240],
-          textColor: [15, 23, 42],
-          fontSize: 7.5,
-          fontStyle: "bold",
-          halign: "center"
-        },
-        styles: {
-          fontSize: 7,
-          cellPadding: 2,
-          halign: "center"
-        },
-        columnStyles: {
-          0: { halign: "left", fontStyle: "bold", cellWidth: 40 }
-        },
-        margin: { left: 14, right: 14 }
-      });
-    } else {
+    const multiBody = selectedMonths.map((mKey) => {
+      const monthObj = CONFIG.MESES.find((m) => m.key === mKey) || { label: mKey };
+      const mData = (atdData && atdData.meses && atdData.meses[mKey]) || { atc: 0, atd: 0 };
+      const atc = Number(mData.atc) || 0;
+      const atd = Number(mData.atd) || 0;
+      const mDaily = dailyData && dailyData[mKey];
+      const mTriajes = mDaily ? (Number(mDaily.total_triajes) || 0) : 0;
+      const mCitas = mDaily ? (Number(mDaily.total_citas) || 0) : 0;
+      const mAcr = acrMesesMap[mKey] || 0;
+      return [
+        monthObj.label.toUpperCase(),
+        atc.toLocaleString(),
+        atd.toLocaleString(),
+        mTriajes > 0 ? mTriajes.toLocaleString() : "-",
+        mCitas > 0 ? mCitas.toLocaleString() : "-",
+        mAcr > 0 ? mAcr.toLocaleString() : "-"
+      ];
+    });
+
+    doc.autoTable({
+      startY: currentY,
+      head: [multiHead],
+      body: multiBody,
+      foot: [multiFoot],
+      theme: "grid",
+      headStyles: {
+        fillColor: primaryColor,
+        textColor: [255, 255, 255],
+        fontSize: 7.5,
+        fontStyle: "bold",
+        halign: "center"
+      },
+      footStyles: {
+        fillColor: [226, 232, 240],
+        textColor: [15, 23, 42],
+        fontSize: 7.5,
+        fontStyle: "bold",
+        halign: "center"
+      },
+      styles: {
+        fontSize: 7,
+        cellPadding: 2,
+        halign: "center"
+      },
+      columnStyles: {
+        0: { halign: "left", fontStyle: "bold", cellWidth: 42 }
+      },
+      margin: { left: 14, right: 14 }
+    });
+    if (false) {
       doc.autoTable({
         startY: currentY,
         head: [["MES", "ATENCIONES (ATC)", "ATENDIDOS (ATD)"]],
@@ -1070,40 +1092,53 @@ const PdfGenerator = {
     let summaryBody = [];
     let summaryFoot = null;
 
-    const sHead = ["ÁMBITO / ESTABLECIMIENTO", "ATENCIONES (ATC)", "ATENDIDOS (ATD)"];
-    if (hasTri) sHead.push("TRIAJES (SIHCE)");
-    if (hasCit) sHead.push("CITAS ADM. (SIHCE)");
-    if (hasAcr) sHead.push("ACREDITACIONES");
-    sHead.push("ACTIVIDADES APP", "TOTAL PROD.");
+    const sHead = [
+      "ÁMBITO / ESTABLECIMIENTO",
+      "ATENCIONES (ATC)",
+      "ATENDIDOS (ATD)",
+      "TRIAJES (SIHCE)",
+      "CITAS ADM. (SIHCE)",
+      "ACREDITACIONES",
+      "ACTIVIDADES APP",
+      "TOTAL PROD."
+    ];
     summaryHead = [sHead];
 
     if (activeEstabsInPeriod.length > 1) {
       estabDetails.forEach(ed => {
         const estProd = ed.atc + ed.app;
-        const row = [
+        summaryBody.push([
           ed.estab,
           ed.atc > 0 ? ed.atc.toLocaleString() : "-",
-          ed.atd > 0 ? ed.atd.toLocaleString() : "-"
-        ];
-        if (hasTri) row.push(ed.tri > 0 ? ed.tri.toLocaleString() : "-");
-        if (hasCit) row.push(ed.cit > 0 ? ed.cit.toLocaleString() : "-");
-        if (hasAcr) row.push(ed.acr > 0 ? ed.acr.toLocaleString() : "-");
-        row.push(ed.app > 0 ? ed.app.toLocaleString() : "-", estProd > 0 ? estProd.toLocaleString() : "-");
-        summaryBody.push(row);
+          ed.atd > 0 ? ed.atd.toLocaleString() : "-",
+          ed.tri > 0 ? ed.tri.toLocaleString() : "-",
+          ed.cit > 0 ? ed.cit.toLocaleString() : "-",
+          ed.acr > 0 ? ed.acr.toLocaleString() : "-",
+          ed.app > 0 ? ed.app.toLocaleString() : "-",
+          estProd > 0 ? estProd.toLocaleString() : "-"
+        ]);
       });
-      const footRow = [`TOTAL CONSOLIDADO (${monthName})`, sumATC.toLocaleString(), sumATD.toLocaleString()];
-      if (hasTri) footRow.push(sumPeriodTriajes.toLocaleString());
-      if (hasCit) footRow.push(sumPeriodCitas.toLocaleString());
-      if (hasAcr) footRow.push(sumPeriodAcr.toLocaleString());
-      footRow.push(sumAPP > 0 ? sumAPP.toLocaleString() : "-", (sumATC + sumAPP).toLocaleString());
-      summaryFoot = [footRow];
+      summaryFoot = [[
+        `TOTAL CONSOLIDADO (${monthName})`,
+        sumATC.toLocaleString(),
+        sumATD.toLocaleString(),
+        sumPeriodTriajes.toLocaleString(),
+        sumPeriodCitas.toLocaleString(),
+        sumPeriodAcr.toLocaleString(),
+        sumAPP > 0 ? sumAPP.toLocaleString() : "-",
+        (sumATC + sumAPP).toLocaleString()
+      ]];
     } else {
-      const singleRow = [estabDisplay, sumATC.toLocaleString(), sumATD.toLocaleString()];
-      if (hasTri) singleRow.push(sumPeriodTriajes > 0 ? sumPeriodTriajes.toLocaleString() : "-");
-      if (hasCit) singleRow.push(sumPeriodCitas > 0 ? sumPeriodCitas.toLocaleString() : "-");
-      if (hasAcr) singleRow.push(sumPeriodAcr > 0 ? sumPeriodAcr.toLocaleString() : "-");
-      singleRow.push(sumAPP > 0 ? sumAPP.toLocaleString() : "-", (sumATC + sumAPP).toLocaleString());
-      summaryBody = [singleRow];
+      summaryBody = [[
+        estabDisplay,
+        sumATC.toLocaleString(),
+        sumATD.toLocaleString(),
+        sumPeriodTriajes.toLocaleString(),
+        sumPeriodCitas.toLocaleString(),
+        sumPeriodAcr.toLocaleString(),
+        sumAPP > 0 ? sumAPP.toLocaleString() : "-",
+        (sumATC + sumAPP).toLocaleString()
+      ]];
     }
 
     doc.autoTable({
@@ -1143,256 +1178,172 @@ const PdfGenerator = {
     currentY = doc.lastAutoTable.finalY + 3;
 
     let sumAtcQ1 = 0, sumAtcQ2 = 0;
-    let sumHisAtcQ1 = 0, sumHisAtdQ1 = 0, sumTriQ1 = 0, sumCitQ1 = 0;
-    let sumHisAtcQ2 = 0, sumHisAtdQ2 = 0, sumTriQ2 = 0, sumCitQ2 = 0;
+    let sumHisAtcQ1 = 0, sumHisAtdQ1 = 0, sumTriQ1 = 0, sumCitQ1 = 0, sumAcrQ1 = 0;
+    let sumHisAtcQ2 = 0, sumHisAtdQ2 = 0, sumTriQ2 = 0, sumCitQ2 = 0, sumAcrQ2 = 0;
 
     // 4. TABLA 2: DESGLOSE DETALLADO DÍA A DÍA (01 AL 31) SI CORRESPONDE
-    if (includeDaily && dailyData && dailyData[mKey] && dailyData[mKey].dias) {
+    const hasDailyHis = Boolean(dailyData && dailyData[mKey] && dailyData[mKey].dias);
+    const hasDailyAcr = Boolean(acrData && acrData.diario && acrData.diario[mKey] && acrData.diario[mKey].dias);
+    if (includeDaily && (hasDailyHis || hasDailyAcr)) {
+      const mDias = hasDailyHis ? dailyData[mKey].dias : {};
+      const mAcrDias = hasDailyAcr ? acrData.diario[mKey].dias : {};
+
       doc.setFontSize(8);
       doc.setFont("helvetica", "bold");
       doc.setTextColor(...primaryColor);
       doc.text(`2. REGISTRO Y DESGLOSE DETALLADO DÍA A DÍA (DÍAS 01 AL 31) — ${monthName} ${reportYear}`, 14, currentY);
       currentY += 2;
 
-      if (hasSihce) {
-        const dailyBody = [];
-        for (let d = 1; d <= 16; d++) {
-          const dLeft = (d < 10 ? "0" : "") + d;
-          const leftInfo = mDaily.dias[dLeft] || { atc: 0, atd: 0, citas: 0, triajes: 0 };
-          const leftAtc = Number(leftInfo.atc) || 0;
-          const leftAtd = Number(leftInfo.atd) || 0;
-          const leftTri = Number(leftInfo.triajes) || 0;
-          const leftCit = Number(leftInfo.citas) || 0;
-          const leftHisAtc = leftAtc;
-          const leftRowTot = leftHisAtc + leftTri + leftCit;
+      const dailyBody = [];
+      for (let d = 1; d <= 16; d++) {
+        const dLeft = (d < 10 ? "0" : "") + d;
+        const leftInfo = mDias[dLeft] || { atc: 0, atd: 0, citas: 0, triajes: 0 };
+        const leftHisAtc = Number(leftInfo.atc) || 0;
+        const leftAtd = Number(leftInfo.atd) || 0;
+        const leftTri = Number(leftInfo.triajes) || 0;
+        const leftCit = Number(leftInfo.citas) || 0;
+        const leftAcr = Number(mAcrDias[dLeft]) || 0;
 
-          sumHisAtcQ1 += leftHisAtc;
-          sumHisAtdQ1 += leftAtd;
-          sumTriQ1 += leftTri;
-          sumCitQ1 += leftCit;
-          sumAtcQ1 += leftHisAtc;
+        sumHisAtcQ1 += leftHisAtc;
+        sumHisAtdQ1 += leftAtd;
+        sumTriQ1 += leftTri;
+        sumCitQ1 += leftCit;
+        sumAcrQ1 += leftAcr;
+        sumAtcQ1 += leftHisAtc;
 
-          const dRightNum = d + 16;
-          let dRightStr = "—";
-          let rightHisAtcStr = "—", rightHisAtdStr = "—", rightTriStr = "—", rightCitStr = "—", rightAtcStr = "—";
+        const dRightNum = d + 16;
+        let dRightStr = "—";
+        let rightHisAtcStr = "—", rightHisAtdStr = "—", rightTriStr = "—", rightCitStr = "—", rightAcrStr = "—";
 
-          if (dRightNum <= 31) {
-            const dRight = (dRightNum < 10 ? "0" : "") + dRightNum;
-            dRightStr = `Día ${dRight}`;
-            const rightInfo = mDaily.dias[dRight] || { atc: 0, atd: 0, citas: 0, triajes: 0 };
-            const rightAtc = Number(rightInfo.atc) || 0;
-            const rightAtd = Number(rightInfo.atd) || 0;
-            const rightTri = Number(rightInfo.triajes) || 0;
-            const rightCit = Number(rightInfo.citas) || 0;
-            const rightHisAtc = rightAtc;
-            const rightRowTot = rightHisAtc + rightTri + rightCit;
+        if (dRightNum <= 31) {
+          const dRight = (dRightNum < 10 ? "0" : "") + dRightNum;
+          dRightStr = `Día ${dRight}`;
+          const rightInfo = mDias[dRight] || { atc: 0, atd: 0, citas: 0, triajes: 0 };
+          const rightHisAtc = Number(rightInfo.atc) || 0;
+          const rightAtd = Number(rightInfo.atd) || 0;
+          const rightTri = Number(rightInfo.triajes) || 0;
+          const rightCit = Number(rightInfo.citas) || 0;
+          const rightAcr = Number(mAcrDias[dRight]) || 0;
 
-            sumHisAtcQ2 += rightHisAtc;
-            sumHisAtdQ2 += rightAtd;
-            sumTriQ2 += rightTri;
-            sumCitQ2 += rightCit;
-            sumAtcQ2 += rightHisAtc;
+          sumHisAtcQ2 += rightHisAtc;
+          sumHisAtdQ2 += rightAtd;
+          sumTriQ2 += rightTri;
+          sumCitQ2 += rightCit;
+          sumAcrQ2 += rightAcr;
+          sumAtcQ2 += rightHisAtc;
 
-            rightHisAtcStr = rightHisAtc > 0 ? rightHisAtc.toLocaleString() : "-";
-            rightHisAtdStr = rightAtd > 0 ? rightAtd.toLocaleString() : "-";
-            rightTriStr = rightTri > 0 ? rightTri.toLocaleString() : "-";
-            rightCitStr = rightCit > 0 ? rightCit.toLocaleString() : "-";
-            rightAtcStr = rightRowTot > 0 ? rightRowTot.toLocaleString() : "-";
-          }
-
-          dailyBody.push([
-            `Día ${dLeft}`,
-            leftHisAtc > 0 ? leftHisAtc.toLocaleString() : "-",
-            leftAtd > 0 ? leftAtd.toLocaleString() : "-",
-            leftTri > 0 ? leftTri.toLocaleString() : "-",
-            leftCit > 0 ? leftCit.toLocaleString() : "-",
-            leftRowTot > 0 ? leftRowTot.toLocaleString() : "-",
-            dRightStr,
-            rightHisAtcStr,
-            rightHisAtdStr,
-            rightTriStr,
-            rightCitStr,
-            rightAtcStr
-          ]);
+          rightHisAtcStr = rightHisAtc > 0 ? rightHisAtc.toLocaleString() : "-";
+          rightHisAtdStr = rightAtd > 0 ? rightAtd.toLocaleString() : "-";
+          rightTriStr = rightTri > 0 ? rightTri.toLocaleString() : "-";
+          rightCitStr = rightCit > 0 ? rightCit.toLocaleString() : "-";
+          rightAcrStr = rightAcr > 0 ? rightAcr.toLocaleString() : "-";
         }
 
-        doc.autoTable({
-          startY: currentY,
-          pageBreak: "avoid",
-          head: [
-            [
-              { content: "PRIMERA QUINCENA (DÍAS 01 AL 16)", colSpan: 6, styles: { halign: "center", fillColor: [30, 64, 175], textColor: [255, 255, 255] } },
-              { content: "SEGUNDA QUINCENA (DÍAS 17 AL 31)", colSpan: 6, styles: { halign: "center", fillColor: [15, 118, 110], textColor: [255, 255, 255] } }
-            ],
-            [
-              { content: "DÍA", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "HIS", colSpan: 2, styles: { halign: "center" } },
-              { content: "TRIAJE", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "CITAS", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "TOTAL", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "DÍA", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "HIS", colSpan: 2, styles: { halign: "center" } },
-              { content: "TRIAJE", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "CITAS", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
-              { content: "TOTAL", rowSpan: 2, styles: { valign: "middle", halign: "center" } }
-            ],
-            [
-              "ATC", "ATD",
-              "ATC", "ATD"
-            ]
-          ],
-          body: dailyBody,
-          foot: [
-            [
-              "SUBTOTAL",
-              sumHisAtcQ1 > 0 ? sumHisAtcQ1.toLocaleString() : "-",
-              sumHisAtdQ1 > 0 ? sumHisAtdQ1.toLocaleString() : "-",
-              sumTriQ1 > 0 ? sumTriQ1.toLocaleString() : "-",
-              sumCitQ1 > 0 ? sumCitQ1.toLocaleString() : "-",
-              (sumHisAtcQ1 + sumTriQ1 + sumCitQ1).toLocaleString(),
-              "SUBTOTAL",
-              sumHisAtcQ2 > 0 ? sumHisAtcQ2.toLocaleString() : "-",
-              sumHisAtdQ2 > 0 ? sumHisAtdQ2.toLocaleString() : "-",
-              sumTriQ2 > 0 ? sumTriQ2.toLocaleString() : "-",
-              sumCitQ2 > 0 ? sumCitQ2.toLocaleString() : "-",
-              (sumHisAtcQ2 + sumTriQ2 + sumCitQ2).toLocaleString()
-            ],
-            [
-              {
-                content: `CONSOLIDADO DEL MES (${monthName}):  HIS: ${(sumHisAtcQ1 + sumHisAtcQ2).toLocaleString()} ATC / ${(sumHisAtdQ1 + sumHisAtdQ2).toLocaleString()} ATD   |   TRIAJES: ${(sumTriQ1 + sumTriQ2).toLocaleString()}   |   CITAS ADMISIÓN: ${(sumCitQ1 + sumCitQ2).toLocaleString()}${hasAcr ? `   |   ACREDITACIONES: ${sumPeriodAcr.toLocaleString()}` : ""}`,
-                colSpan: 12,
-                styles: { halign: "center", fontStyle: "bold", fillColor: [241, 245, 249], textColor: [15, 23, 42], fontSize: 6.8 }
-              }
-            ]
-          ],
-          theme: "grid",
-          headStyles: {
-            fontSize: 6.8,
-            fontStyle: "bold",
-            halign: "center",
-            textColor: [255, 255, 255],
-            fillColor: [51, 65, 85],
-            cellPadding: 1.2
-          },
-          footStyles: {
-            fillColor: [226, 232, 240],
-            textColor: [15, 23, 42],
-            fontSize: 6.8,
-            fontStyle: "bold",
-            halign: "center",
-            cellPadding: 1.2
-          },
-          styles: {
-            fontSize: 6.8,
-            cellPadding: 1.2,
-            halign: "center"
-          },
-          columnStyles: {
-            0: { halign: "center", fontStyle: "bold", cellWidth: 15 },
-            1: { halign: "center", cellWidth: 14 },
-            2: { halign: "center", cellWidth: 14 },
-            3: { halign: "center", cellWidth: 15 },
-            4: { halign: "center", cellWidth: 15 },
-            5: { halign: "center", fontStyle: "bold", cellWidth: 18 },
-            6: { halign: "center", fontStyle: "bold", cellWidth: 15 },
-            7: { halign: "center", cellWidth: 14 },
-            8: { halign: "center", cellWidth: 14 },
-            9: { halign: "center", cellWidth: 15 },
-            10: { halign: "center", cellWidth: 15 },
-            11: { halign: "center", fontStyle: "bold", cellWidth: 18 }
-          },
-          margin: { left: 14, right: 14 }
-        });
-
-        currentY = doc.lastAutoTable.finalY + 2.5;
-      } else {
-        const dailyBody = [];
-        for (let d = 1; d <= 16; d++) {
-          const dLeft = (d < 10 ? "0" : "") + d;
-          const leftInfo = mDaily.dias[dLeft] || { atc: 0, atd: 0 };
-          const leftAtc = Number(leftInfo.atc) || 0;
-          const leftAtd = Number(leftInfo.atd) || 0;
-          sumAtcQ1 += leftAtc;
-
-          const dRightNum = d + 16;
-          let dRightStr = "—";
-          let rightAtcStr = "—", rightAtdStr = "—";
-
-          if (dRightNum <= 31) {
-            const dRight = (dRightNum < 10 ? "0" : "") + dRightNum;
-            dRightStr = `Día ${dRight}`;
-            const rightInfo = mDaily.dias[dRight] || { atc: 0, atd: 0 };
-            const rightAtc = Number(rightInfo.atc) || 0;
-            const rightAtd = Number(rightInfo.atd) || 0;
-            sumAtcQ2 += rightAtc;
-            rightAtcStr = rightAtc > 0 ? rightAtc.toLocaleString() : "-";
-            rightAtdStr = rightAtd > 0 ? rightAtd.toLocaleString() : "-";
-          }
-
-          dailyBody.push([
-            `Día ${dLeft}`,
-            leftAtc > 0 ? leftAtc.toLocaleString() : "-",
-            leftAtd > 0 ? leftAtd.toLocaleString() : "-",
-            dRightStr,
-            rightAtcStr,
-            rightAtdStr
-          ]);
-        }
-
-        doc.autoTable({
-          startY: currentY,
-          pageBreak: "avoid",
-          head: [
-            [
-              { content: "PRIMERA QUINCENA (DÍAS 01 AL 16)", colSpan: 3, styles: { halign: "center", fillColor: [30, 64, 175] } },
-              { content: "SEGUNDA QUINCENA (DÍAS 17 AL 31)", colSpan: 3, styles: { halign: "center", fillColor: [15, 118, 110] } }
-            ],
-            ["DÍA", "ATC", "ATD", "DÍA", "ATC", "ATD"]
-          ],
-          body: dailyBody,
-          foot: [
-            [
-              "SUBTOTAL Q1",
-              sumAtcQ1.toLocaleString(),
-              "-",
-              "SUBTOTAL Q2",
-              sumAtcQ2.toLocaleString(),
-              "-"
-            ]
-          ],
-          theme: "grid",
-          headStyles: {
-            fontSize: 6.5,
-            fontStyle: "bold",
-            halign: "center",
-            textColor: [255, 255, 255],
-            fillColor: [51, 65, 85]
-          },
-          footStyles: {
-            fillColor: [226, 232, 240],
-            textColor: [15, 23, 42],
-            fontSize: 6.5,
-            fontStyle: "bold",
-            halign: "center"
-          },
-          styles: {
-            fontSize: 6,
-            cellPadding: 1,
-            halign: "center"
-          },
-          columnStyles: {
-            0: { halign: "center", fontStyle: "bold", cellWidth: 26 },
-            1: { halign: "center", cellWidth: 33 },
-            2: { halign: "center", cellWidth: 32 },
-            3: { halign: "center", fontStyle: "bold", cellWidth: 26 },
-            4: { halign: "center", cellWidth: 33 },
-            5: { halign: "center", cellWidth: 32 }
-          },
-          margin: { left: 14, right: 14 }
-        });
-
-        currentY = doc.lastAutoTable.finalY + 2.5;
+        dailyBody.push([
+          `Día ${dLeft}`,
+          leftHisAtc > 0 ? leftHisAtc.toLocaleString() : "-",
+          leftAtd > 0 ? leftAtd.toLocaleString() : "-",
+          leftTri > 0 ? leftTri.toLocaleString() : "-",
+          leftCit > 0 ? leftCit.toLocaleString() : "-",
+          leftAcr > 0 ? leftAcr.toLocaleString() : "-",
+          dRightStr,
+          rightHisAtcStr,
+          rightHisAtdStr,
+          rightTriStr,
+          rightCitStr,
+          rightAcrStr
+        ]);
       }
+
+      doc.autoTable({
+        startY: currentY,
+        pageBreak: "avoid",
+        head: [
+          [
+            { content: "PRIMERA QUINCENA (DÍAS 01 AL 16)", colSpan: 6, styles: { halign: "center", fillColor: [30, 64, 175], textColor: [255, 255, 255] } },
+            { content: "SEGUNDA QUINCENA (DÍAS 17 AL 31)", colSpan: 6, styles: { halign: "center", fillColor: [15, 118, 110], textColor: [255, 255, 255] } }
+          ],
+          [
+            { content: "DÍA", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "HIS", colSpan: 2, styles: { halign: "center" } },
+            { content: "TRIAJE", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "ADMISIÓN", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "ACRED.", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "DÍA", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "HIS", colSpan: 2, styles: { halign: "center" } },
+            { content: "TRIAJE", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "ADMISIÓN", rowSpan: 2, styles: { valign: "middle", halign: "center" } },
+            { content: "ACRED.", rowSpan: 2, styles: { valign: "middle", halign: "center" } }
+          ],
+          [
+            "ATC", "ATD",
+            "ATC", "ATD"
+          ]
+        ],
+        body: dailyBody,
+        foot: [
+          [
+            "SUBTOTAL",
+            sumHisAtcQ1 > 0 ? sumHisAtcQ1.toLocaleString() : "-",
+            sumHisAtdQ1 > 0 ? sumHisAtdQ1.toLocaleString() : "-",
+            sumTriQ1 > 0 ? sumTriQ1.toLocaleString() : "-",
+            sumCitQ1 > 0 ? sumCitQ1.toLocaleString() : "-",
+            sumAcrQ1 > 0 ? sumAcrQ1.toLocaleString() : "-",
+            "SUBTOTAL",
+            sumHisAtcQ2 > 0 ? sumHisAtcQ2.toLocaleString() : "-",
+            sumHisAtdQ2 > 0 ? sumHisAtdQ2.toLocaleString() : "-",
+            sumTriQ2 > 0 ? sumTriQ2.toLocaleString() : "-",
+            sumCitQ2 > 0 ? sumCitQ2.toLocaleString() : "-",
+            sumAcrQ2 > 0 ? sumAcrQ2.toLocaleString() : "-"
+          ],
+          [
+            {
+              content: `CONSOLIDADO DEL MES (${monthName}):  HIS: ${(sumHisAtcQ1 + sumHisAtcQ2).toLocaleString()} ATC / ${(sumHisAtdQ1 + sumHisAtdQ2).toLocaleString()} ATD   |   TRIAJES: ${(sumTriQ1 + sumTriQ2).toLocaleString()}   |   ADMISIÓN (CITAS): ${(sumCitQ1 + sumCitQ2).toLocaleString()}   |   ACREDITACIONES: ${sumPeriodAcr.toLocaleString()}`,
+              colSpan: 12,
+              styles: { halign: "center", fontStyle: "bold", fillColor: [241, 245, 249], textColor: [15, 23, 42], fontSize: 6.6 }
+            }
+          ]
+        ],
+        theme: "grid",
+        headStyles: {
+          fontSize: 6.6,
+          fontStyle: "bold",
+          halign: "center",
+          textColor: [255, 255, 255],
+          fillColor: [51, 65, 85],
+          cellPadding: 1.2
+        },
+        footStyles: {
+          fillColor: [226, 232, 240],
+          textColor: [15, 23, 42],
+          fontSize: 6.6,
+          fontStyle: "bold",
+          halign: "center",
+          cellPadding: 1.2
+        },
+        styles: {
+          fontSize: 6.6,
+          cellPadding: 1.2,
+          halign: "center"
+        },
+        columnStyles: {
+          0: { halign: "center", fontStyle: "bold", cellWidth: 15 },
+          1: { halign: "center", cellWidth: 14 },
+          2: { halign: "center", cellWidth: 14 },
+          3: { halign: "center", cellWidth: 16 },
+          4: { halign: "center", cellWidth: 16 },
+          5: { halign: "center", cellWidth: 16 },
+          6: { halign: "center", fontStyle: "bold", cellWidth: 15 },
+          7: { halign: "center", cellWidth: 14 },
+          8: { halign: "center", cellWidth: 14 },
+          9: { halign: "center", cellWidth: 16 },
+          10: { halign: "center", cellWidth: 16 },
+          11: { halign: "center", cellWidth: 16 }
+        },
+        margin: { left: 14, right: 14 }
+      });
+
+      currentY = doc.lastAutoTable.finalY + 2.5;
     }
 
     // 5. NOTA DE CERTIFICACIÓN INSTITUCIONAL
