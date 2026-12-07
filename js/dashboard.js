@@ -699,7 +699,7 @@ async function initDashboard() {
     } else {
       visibleDays.forEach((item) => {
         const { dTag, atc, atd, citas, triajes, hasActivity } = item;
-        const hisAtc = Math.max(0, atc - citas - triajes);
+        const hisAtc = atc;
 
         let detailBadges = [];
         if (hisAtc > 0) {
@@ -762,7 +762,7 @@ async function initDashboard() {
       sumCitasMonth += Number(d.citas) || 0;
     });
     const finalMonthAtc = monthData.total_atc || sumATC;
-    const sumHisMonth = Math.max(0, finalMonthAtc - sumTriajesMonth - sumCitasMonth);
+    const sumHisMonth = finalMonthAtc;
 
     let pillsSummary = [];
     if (sumHisMonth > 0) {
@@ -1617,8 +1617,8 @@ async function initDashboard() {
       }
 
       const mMonth = merged[mKey];
-      mMonth.total_triajes = lMonth.total_triajes || 0;
-      mMonth.total_citas = lMonth.total_citas || 0;
+      mMonth.total_triajes = Math.max(Number(mMonth.total_triajes) || 0, Number(lMonth.total_triajes) || 0);
+      mMonth.total_citas = Math.max(Number(mMonth.total_citas) || 0, Number(lMonth.total_citas) || 0);
 
       if (lMonth.dias) {
         if (!mMonth.dias) mMonth.dias = {};

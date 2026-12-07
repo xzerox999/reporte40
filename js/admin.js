@@ -1784,11 +1784,11 @@ document.addEventListener("DOMContentLoaded", async () => {
                   const dTag = (d < 10 ? "0" : "") + d;
                   const prevCitas = mEntry.dias[dTag]?.citas || 0;
                   const prevTriajes = mEntry.dias[dTag]?.triajes || 0;
-                  const hisAtc = Math.max(0, (mEntry.dias[dTag]?.atc || 0) - prevCitas - prevTriajes);
+                  const hisAtc = Number(mEntry.dias[dTag]?.atc) || 0;
                   const newCitas = sType === "CITAS" ? (daysObj[dTag] || 0) : prevCitas;
                   const newTriajes = sType === "TRIAJES" ? (daysObj[dTag] || 0) : prevTriajes;
-                  mEntry.dias[dTag] = { atc: hisAtc + newCitas + newTriajes, atd: mEntry.dias[dTag]?.atd || 0, citas: newCitas, triajes: newTriajes };
-                  addedMonthSum += (hisAtc + newCitas + newTriajes);
+                  mEntry.dias[dTag] = { atc: hisAtc, atd: mEntry.dias[dTag]?.atd || 0, citas: newCitas, triajes: newTriajes };
+                  addedMonthSum += hisAtc;
                 }
                 mEntry.total_atc = addedMonthSum;
                 mEntry.total_triajes = Object.values(mEntry.dias).reduce((acc, d) => acc + (d.triajes || 0), 0);
