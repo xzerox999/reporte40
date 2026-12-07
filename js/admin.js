@@ -1014,11 +1014,14 @@ document.addEventListener("DOMContentLoaded", async () => {
           };
           worker.onerror = () => {
             worker.terminate();
-            // Fallback hilo principal
-            const workbook = XLSX.read(new Uint8Array(buffer), { type: "array" });
-            parseWorkbook(workbook, file);
+            try {
+              const workbook = XLSX.read(new Uint8Array(buffer), { type: "array" });
+              parseWorkbook(workbook, file);
+            } catch (err) {
+              showExcelAlert("Error al procesar el archivo Excel: " + err.message, "danger");
+            }
           };
-          worker.postMessage({ buffer, fileName: file.name }, [buffer]);
+          worker.postMessage({ buffer, fileName: file.name });
           return;
         } catch (wErr) {
           console.warn("Fallback lector principal:", wErr);
@@ -1036,6 +1039,31 @@ document.addEventListener("DOMContentLoaded", async () => {
       showExcelAlert("No se pudo leer el archivo seleccionado.", "danger");
     };
     reader.readAsArrayBuffer(file);
+  }
+
+  if (excelDropZone && excelFileInput) {
+    excelDropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      excelDropZone.classList.add("dragover");
+    });
+
+    excelDropZone.addEventListener("dragleave", () => {
+      excelDropZone.classList.remove("dragover");
+    });
+
+    excelDropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      excelDropZone.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        handleExcelFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    excelFileInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handleExcelFile(e.target.files[0]);
+      }
+    });
   }
 
   function parseWorkbook(wb, file) {
